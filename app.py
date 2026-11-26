@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+زن# -*- coding: utf-8 -*-
 import os
 import sys
 import glob
@@ -124,8 +124,8 @@ class QuotexCopyManager:
         self._block_until = time.time() + wait
         print(f"[QX] 429 من Quotex — إيقاف كل محاولات الاتصال {wait // 60} دقيقة", flush=True)
 
-    def note_connect_ok(self):
-        self._block_level = 0
+    def gunicorn app:app
+
 
     def sniffed_429(self):
         """مكتبة pyquotex تكتب خطأ 429 في السجل فقط، فنلتقطه من هناك (مرة كل دقيقتين كحد أقصى)."""

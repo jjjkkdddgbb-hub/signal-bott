@@ -3,7 +3,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Oscar Trader AI</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  <script id="tailwind-config" data-stitch-original-src="d9f5230c4cad9824===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
 globalThis.tailwind = globalThis.tailwind || {};
 globalThis.tailwind.config = {
   darkMode: 'class',
@@ -246,7 +246,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     <header class="sticky top-0 z-30 flex items-center justify-between py-gutter-md px-gutter-lg rounded-xl backdrop-blur-md bg-dark-surface-container-low/80 border border-dark-outline-variant">
       <div class="flex items-center gap-gutter-md">
         <div class="w-11 h-11 rounded-md overflow-hidden backdrop-blur-md bg-dark-surface-container-lowest border border-dark-primary/60 shrink-0">
-          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFixcQUoHp8Dm8zFhjfZOYVGhQEYlMOR9b-GtqFdx7mswsOtfCa6bNahW3NovJ5uWYtzbtzgxW-IW-bn_Zo1GkGqs1GQqba9Y2ZPWFuWIThjJWZdnm1uMLGPl5gioRfh-DqVPe8-rvnP22uHgOu_caVA9PQPFop7JB1x8n2Re3dIbP3vLLF3FhGxx37j1cH0QuFIiIFq5jz6SqMUAwsoZdzIZJVXhrN_G_c7LsJnRz13ZLVqVNeGKT" alt="شعار رأس الذئب" class="w-full h-full object-cover" data-stitch-original-src="e725ef4daad39055===../../images/wolf_head_logo.jpg">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFixcQUoHp8Dm8zFhjfZOYVGhQEYlMOR9b-GtqFdx7mswsOtfCa6bNahW3NovJ5uWYtzbtzgxW-IW-bn_Zo1GkGqs1GQqba9Y2ZPWFuWIThjJWZdnm1uMLGPl5gioRfh-DqVPe8-rvnP22uHgOu_caVA9PQPFop7JB1x8n2Re3dIbP3vLLF3FhGxx37j1cH0QuFIiIFq5jz6SqMUAwsoZdzIZJVXhrN_G_c7LsJnRz13ZLVqVNeGKT" alt="شعار رأس الذئب" class="w-full h-full object-cover">
         </div>
         <div class="flex flex-col">
           <h1 data-design-text-token="title-md" class="font-headline text-title-md text-dark-primary">Oscar Trader AI</h1>
@@ -265,7 +265,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       <!-- Hero Banner with Wolf Head Crest -->
       <section class="relative overflow-hidden rounded-2xl bg-dark-surface-container-low border border-dark-primary/40 p-gutter-xl text-center flex flex-col items-center gap-gutter-sm">
         <div class="w-24 h-24 rounded-full overflow-hidden backdrop-blur-md bg-dark-surface-container-lowest border-2 border-dark-primary/70 mb-gutter-xs shadow-lg shadow-dark-primary-container/25">
-          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFixcQUoHp8Dm8zFhjfZOYVGhQEYlMOR9b-GtqFdx7mswsOtfCa6bNahW3NovJ5uWYtzbtzgxW-IW-bn_Zo1GkGqs1GQqba9Y2ZPWFuWIThjJWZdnm1uMLGPl5gioRfh-DqVPe8-rvnP22uHgOu_caVA9PQPFop7JB1x8n2Re3dIbP3vLLF3FhGxx37j1cH0QuFIiIFq5jz6SqMUAwsoZdzIZJVXhrN_G_c7LsJnRz13ZLVqVNeGKT" alt="رأس ذئب Oscar Trader AI" class="w-full h-full object-cover" data-stitch-original-src="e725ef4daad39055===../../images/wolf_head_logo.jpg">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFixcQUoHp8Dm8zFhjfZOYVGhQEYlMOR9b-GtqFdx7mswsOtfCa6bNahW3NovJ5uWYtzbtzgxW-IW-bn_Zo1GkGqs1GQqba9Y2ZPWFuWIThjJWZdnm1uMLGPl5gioRfh-DqVPe8-rvnP22uHgOu_caVA9PQPFop7JB1x8n2Re3dIbP3vLLF3FhGxx37j1cH0QuFIiIFq5jz6SqMUAwsoZdzIZJVXhrN_G_c7LsJnRz13ZLVqVNeGKT" alt="رأس ذئب Oscar Trader AI" class="w-full h-full object-cover">
         </div>
         <h2 data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-dark-primary text-balance">Oscar Trader AI</h2>
         <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant max-w-prose text-pretty">
@@ -292,7 +292,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <!-- Total Profit Stat -->
           <div data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="h-full rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-gutter-lg flex flex-col items-center justify-center gap-gutter-xs text-center hover:border-dark-primary/50 transition-colors duration-state-change">
             <span class="material-symbols-outlined text-success">trending_up</span>
-            <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">إجمالي الأرباح</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">صافي الأرباح المسجلة</span>
             <span id="profitStat" data-design-text-token="mono-metric" class="font-mono text-mono-metric text-success tabular-nums" dir="ltr">$0.00</span>
           </div>
 
@@ -393,7 +393,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <!-- Featured: Copy Manager Trades -->
           <article class="relative overflow-hidden rounded-lg bg-dark-surface-container border border-dark-primary/60 hover:border-dark-primary transition-colors duration-state-change">
             <div class="relative h-32 w-full overflow-hidden">
-              <img src="https://lh3.googleusercontent.com/aida/ALJJyrChRQk1CP-LvntgjGRffu8NqA4MJ0m47AcYMMbqhgic5KvLNA4qnSajKKpCUvTCYQGR9D2MHRVfDFlEbiSgcvX7jqYA5f2kHPwspQoB2FzJ2qsUsR6Kw-wBlS9X-LHC96tYNpMHQYZeqtCBVVbxiqyKzo888xpEcLnlVA2kVqRLZ_f8Csd3PMftZzvoFsFQq5RG4y7x5hTF0nGp4OcyI0VqFKq2jSxVLxCqUWTCQEU4v0yeU4wQSD1HqQ" alt="نسخ صفقات المدير" class="w-full h-full object-cover" data-stitch-original-src="f9a2f5428f5745c7===../../images/strategy_copy_manager.jpg">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrChRQk1CP-LvntgjGRffu8NqA4MJ0m47AcYMMbqhgic5KvLNA4qnSajKKpCUvTCYQGR9D2MHRVfDFlEbiSgcvX7jqYA5f2kHPwspQoB2FzJ2qsUsR6Kw-wBlS9X-LHC96tYNpMHQYZeqtCBVVbxiqyKzo888xpEcLnlVA2kVqRLZ_f8Csd3PMftZzvoFsFQq5RG4y7x5hTF0nGp4OcyI0VqFKq2jSxVLxCqUWTCQEU4v0yeU4wQSD1HqQ" alt="نسخ صفقات المدير" class="w-full h-full object-cover">
               <div class="absolute inset-0 bg-gradient-to-t from-dark-surface-container via-dark-surface-container/45 to-transparent"></div>
               <span data-design-text-token="label-sm" class="absolute top-3 right-3 inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full backdrop-blur-md bg-dark-surface-container-lowest/85 border border-dark-primary/60 font-label text-label-sm text-dark-primary">
                 <span class="material-symbols-outlined text-body-sm" style="font-variation-settings: &#39;FILL&#39; 1;">crown</span>
@@ -431,7 +431,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <!-- Strategy 1 -->
             <article class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-dark-primary/60 transition-colors duration-state-change">
               <div class="flex items-center gap-gutter-md min-w-0">
-                <img src="https://lh3.googleusercontent.com/aida/ALJJyrDelSrXL0y5PxOWtGKa-AocJK4vKVZTJpZr2_dueckB_dVAtKHYzNOT-J8mbzrf3y1rhyY9PrcsFt5GZfeRK0eKUBm7WaNbIC2UW6Cu1Bzl14K7vfuCJXQDJEdDQ9K_kBhSb2OJa8uBTgFpbaC2cpyOs_yMoc7mqdxkXGx7cejBaJmM4CDrh05lbQyGKC76sClpDsvQuRQNIm75NG8MI-VmdLYk9T1lTT92z79bIioU-jMwdg2r250c" alt="استراتيجية الاتجاه العام" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant" data-stitch-original-src="c7fd8cf21c6394cf===../../images/strategy_trend.jpg">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrDelSrXL0y5PxOWtGKa-AocJK4vKVZTJpZr2_dueckB_dVAtKHYzNOT-J8mbzrf3y1rhyY9PrcsFt5GZfeRK0eKUBm7WaNbIC2UW6Cu1Bzl14K7vfuCJXQDJEdDQ9K_kBhSb2OJa8uBTgFpbaC2cpyOs_yMoc7mqdxkXGx7cejBaJmM4CDrh05lbQyGKC76sClpDsvQuRQNIm75NG8MI-VmdLYk9T1lTT92z79bIioU-jMwdg2r250c" alt="استراتيجية الاتجاه العام" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant">
                 <div class="flex flex-col gap-gutter-xs min-w-0">
                   <b data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">استراتيجية الاتجاه العام</b>
                   <small data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">تحليل اتجاه السوق والقمم الصاعدة</small>
@@ -445,7 +445,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <!-- Strategy 2 -->
             <article class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-dark-primary/60 transition-colors duration-state-change">
               <div class="flex items-center gap-gutter-md min-w-0">
-                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAOpT69vXZG0Qx2TnjwZPgTclI2LPDfJTGtOLzv77t_GIaMMVqy-BK_YtS2101w9rN5rAC0017Ooj3XV0TFc0KdQO7D2fgCL_2G61UdCsr3P_EkMpNwSXM4jnI0DMcsiq5TlRi7scnJ3qLRXlALBxaM4U6N0Xmr-sKCslcVQngIA2yoFjIf-veQEo-4PX66W9omzhOrvN9XmRRhTEbt3dUsbqqidDPYEYQLGyzdhN9QXgc1R1NsRkr2bQBQHYPijNoWfbdy" alt="استراتيجية الدعم والمقاومة" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant" data-stitch-original-src="b74544cf9b4ff92b===../../images/strategy_support_resistance.jpg">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAOpT69vXZG0Qx2TnjwZPgTclI2LPDfJTGtOLzv77t_GIaMMVqy-BK_YtS2101w9rN5rAC0017Ooj3XV0TFc0KdQO7D2fgCL_2G61UdCsr3P_EkMpNwSXM4jnI0DMcsiq5TlRi7scnJ3qLRXlALBxaM4U6N0Xmr-sKCslcVQngIA2yoFjIf-veQEo-4PX66W9omzhOrvN9XmRRhTEbt3dUsbqqidDPYEYQLGyzdhN9QXgc1R1NsRkr2bQBQHYPijNoWfbdy" alt="استراتيجية الدعم والمقاومة" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant">
                 <div class="flex flex-col gap-gutter-xs min-w-0">
                   <b data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">استراتيجية الدعم والمقاومة</b>
                   <small data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">تحديد المستويات السعرية الحرجة</small>
@@ -459,7 +459,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <!-- Strategy 3 -->
             <article class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-dark-primary/60 transition-colors duration-state-change">
               <div class="flex items-center gap-gutter-md min-w-0">
-                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCHVQy6DnFDLMIKZoH_K3T1UTJQuqZMyK0lZxqwcYdViSu-Jhgs3IcUyN2qLxxzV1M0ObxVt7Y41JjC6cqR3BkHxU2JLnEa7p7JcVWkOCpcC_CLvM2NDC2k9hyafTViugdcPTBWoWCMzgglKkDMmsYRPNE_1MnlknoapKmd7xJOTmVenmq1isI30qY4encxOY6I8n-ADka086SsdfGNLdlraBEs-O9i-h69glOxiK__JBkfdlIuk5eDqfs" alt="استراتيجية الزخم" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant" data-stitch-original-src="2d8929f9363b6432===../../images/strategy_momentum.jpg">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCHVQy6DnFDLMIKZoH_K3T1UTJQuqZMyK0lZxqwcYdViSu-Jhgs3IcUyN2qLxxzV1M0ObxVt7Y41JjC6cqR3BkHxU2JLnEa7p7JcVWkOCpcC_CLvM2NDC2k9hyafTViugdcPTBWoWCMzgglKkDMmsYRPNE_1MnlknoapKmd7xJOTmVenmq1isI30qY4encxOY6I8n-ADka086SsdfGNLdlraBEs-O9i-h69glOxiK__JBkfdlIuk5eDqfs" alt="استراتيجية الزخم" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant">
                 <div class="flex flex-col gap-gutter-xs min-w-0">
                   <b data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">استراتيجية الزخم</b>
                   <small data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">قياس قوة وتدفق حركة السعر</small>
@@ -473,7 +473,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <!-- Strategy 4 -->
             <article class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-dark-primary/60 transition-colors duration-state-change">
               <div class="flex items-center gap-gutter-md min-w-0">
-                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBIMDngNjL0YyrXPy45OlEwwJevlgsynSeNNdSYn267k7kqPtigK_cfSPHsILJsb2S_TdpfuX1allVz4Bec_gailmqc4pQ6ELa2EQg6-At2A9OBxxRkdtBdy6UYskYMURGTVgCeSuagsdydHMHbFwyOtE0z-BlmrvXAZro-1AiN4hYf0ctcdAU8tnRmsfGQzyK-5jCir_9TquVgdvfg7teLIQ2J5o9UH50uZQn6CeJHVRNCSrY-Ej18zMwzrdAYLsrS" alt="استراتيجية المتوسطات المتحركة" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant" data-stitch-original-src="14b2ec2414e0a8c7===../../images/strategy_moving_averages.jpg">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBIMDngNjL0YyrXPy45OlEwwJevlgsynSeNNdSYn267k7kqPtigK_cfSPHsILJsb2S_TdpfuX1allVz4Bec_gailmqc4pQ6ELa2EQg6-At2A9OBxxRkdtBdy6UYskYMURGTVgCeSuagsdydHMHbFwyOtE0z-BlmrvXAZro-1AiN4hYf0ctcdAU8tnRmsfGQzyK-5jCir_9TquVgdvfg7teLIQ2J5o9UH50uZQn6CeJHVRNCSrY-Ej18zMwzrdAYLsrS" alt="استراتيجية المتوسطات المتحركة" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant">
                 <div class="flex flex-col gap-gutter-xs min-w-0">
                   <b data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">استراتيجية المتوسطات المتحركة</b>
                   <small data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">تحليل تقاطعات EMA و SMA</small>
@@ -487,7 +487,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <!-- Strategy 5 -->
             <article class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-dark-primary/60 transition-colors duration-state-change">
               <div class="flex items-center gap-gutter-md min-w-0">
-                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCYv-L4N57OhZEEeq3nGIRI_NPSt06haFI-lwwCrHRgykXufz5m9c_CyQBAqsjOznWzM2ACnXFNR9gniR-n5WOWdx0f7d94VCTUIvzEHNp09aXR5Q1O5aKCTVBz0VKRuXl4LO0waDiHJBtLekHx8ezwp9i06mFCM1QV_jhcllIgkUAPQFVOhgXDZ5PdeFEIXNsxcMac40Wo-ySZVgYptoORXI78ekzfP0BGFRq-EOZyfcL8F3UT" alt="تحليل RSI" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant" data-stitch-original-src="5ef021089208988a===../../images/strategy_rsi.jpg">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCYv-L4N57OhZEEeq3nGIRI_NPSt06haFI-lwwCrHRgykXufz5m9c_CyQBAqsjOznWzM2ACnXFNR9gniR-n5WOWdx0f7d94VCTUIvzEHNp09aXR5Q1O5aKCTVBz0VKRuXl4LO0waDiHJBtLekHx8ezwp9i06mFCM1QV_jhcllIgkUAPQFVOhgXDZ5PdeFEIXNsxcMac40Wo-ySZVgYptoORXI78ekzfP0BGFRq-EOZyfcL8F3UT" alt="تحليل RSI" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant">
                 <div class="flex flex-col gap-gutter-xs min-w-0">
                   <b data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">تحليل RSI</b>
                   <small data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">قياس مناطق التشبع الشرائي والبيعي</small>
@@ -501,7 +501,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <!-- Strategy 6 -->
             <article class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md hover:border-dark-primary/60 transition-colors duration-state-change">
               <div class="flex items-center gap-gutter-md min-w-0">
-                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCG9pIYKasytHM6GdpmLTAHQfYl0oBEZZ4qRwRaJCv_DoEiizizpMJjgWTdHblqDXEOuvE8o8Bjii0nGSwfwu_CR7mHPLwSRUWALxQrZ1vJHfFhgBF8yt0799owmOx6cZxhdTAdpGxwd6ZioduAEkIuk6sehoSNufQ9UDVzRVIWsl29Fzmi3_oHuGwkM6Dj3SrBK_XA2cXo35Mxo0aO02RX0HH4uSrbezEu7zxS2i4HIe7wPHBJKQ" alt="تحليل MACD" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant" data-stitch-original-src="073762109380a730===../../images/strategy_macd.jpg">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCG9pIYKasytHM6GdpmLTAHQfYl0oBEZZ4qRwRaJCv_DoEiizizpMJjgWTdHblqDXEOuvE8o8Bjii0nGSwfwu_CR7mHPLwSRUWALxQrZ1vJHfFhgBF8yt0799owmOx6cZxhdTAdpGxwd6ZioduAEkIuk6sehoSNufQ9UDVzRVIWsl29Fzmi3_oHuGwkM6Dj3SrBK_XA2cXo35Mxo0aO02RX0HH4uSrbezEu7zxS2i4HIe7wPHBJKQ" alt="تحليل MACD" class="w-16 h-16 rounded-md object-cover shrink-0 border border-dark-outline-variant">
                 <div class="flex flex-col gap-gutter-xs min-w-0">
                   <b data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">تحليل MACD</b>
                   <small data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">تحليل التقاطعات والزخم السعري</small>
@@ -519,7 +519,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       <section id="chart" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
         <header class="flex items-center justify-between">
           <h3 data-design-text-token="title-md" class="font-headline text-title-md text-dark-primary">الرسم البياني</h3>
-          <span id="activePairLabel" data-design-text-token="label-sm" class="font-mono text-label-sm text-dark-primary tabular-nums" dir="ltr">XAU/USD • مباشر</span>
+          <span id="activePairLabel" data-design-text-token="label-sm" class="font-mono text-label-sm text-dark-primary tabular-nums" dir="ltr">XAU/USD • غير متصل</span>
         </header>
 
         <div id="candles" class="relative h-32 flex items-end justify-around gap-gutter-xs px-gutter-sm py-gutter-md rounded-lg bg-dark-surface-container-lowest border border-dark-outline-variant overflow-hidden">
@@ -541,7 +541,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
         <!-- Wolf Embracing the Bot Core -->
         <div class="relative w-72 h-72 rounded-2xl overflow-hidden flex items-center justify-center bg-dark-surface-container-lowest border border-dark-outline-variant">
-          <img id="wolfImg" src="https://lh3.googleusercontent.com/aida/ALJJyrA2_kaPxxRguCbiG4PS9fk6jhkYV5jwfsSndfzD2FZUGrRLbpjKy_xUaeHc-nuaYqZDvv2a7kGzvT3jINuyW4g-Gi9ITbeZZtMEjz14S7uIftbUuFmW1rz41x9p5YuFliai7rqACBs6wn0YDGX5OlI9e0jywhu47PNc9kPjfMLeu7lDfvCPKehjW3DxzAz4Tin6JcxrzWDAK3yLjNdI2PcUev8KgZ5SlrvbQxoJkImkQB0zRVHsDhyq" alt="ذئب ذهبي وأسود يحضن البوت من الزاوية" class="absolute inset-0 w-full h-full object-cover" data-stitch-original-src="1c767361c9626c97===../../images/wolf_bot_guard.jpg">
+          <img id="wolfImg" src="https://lh3.googleusercontent.com/aida/ALJJyrA2_kaPxxRguCbiG4PS9fk6jhkYV5jwfsSndfzD2FZUGrRLbpjKy_xUaeHc-nuaYqZDvv2a7kGzvT3jINuyW4g-Gi9ITbeZZtMEjz14S7uIftbUuFmW1rz41x9p5YuFliai7rqACBs6wn0YDGX5OlI9e0jywhu47PNc9kPjfMLeu7lDfvCPKehjW3DxzAz4Tin6JcxrzWDAK3yLjNdI2PcUev8KgZ5SlrvbQxoJkImkQB0zRVHsDhyq" alt="ذئب ذهبي وأسود يحضن البوت من الزاوية" class="absolute inset-0 w-full h-full object-cover">
           <!-- Laser Scanning Line across Bot Core when analyzing -->
           <div id="wolfScanLine" class="scan-line-bot hidden"></div>
           <!-- Sonic Howl Wave Ring -->
@@ -558,12 +558,12 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
 
         <p id="status" data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">
-          النظام متوقف - جاهز للإعداد
+          واجهة العرض متوقفة — لا يوجد اتصال بسيرفر أو منصة تداول
         </p>
 
         <button data-component-id="button-with-icon-inline" data-component-type="button" data-component-variant="with-icon" type="button" onclick="triggerWinningTrade()" class="glass-btn inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-md backdrop-blur-md bg-dark-primary-container/20 border border-dark-primary/50 text-dark-primary hover:bg-dark-primary-container/30 active:scale-95 transition-transform duration-state-change">
           <span class="material-symbols-outlined" aria-hidden="true">volume_up</span>
-          <span data-design-text-token="label-sm" class="font-label text-label-sm">تنفيذ صفقة رابحة (صوت وحركة الذئب)</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">اختبار الحركة والصوت فقط</span>
         </button>
       </section>
 
@@ -574,38 +574,14 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <h3 data-design-text-token="title-md" class="font-headline text-title-md text-dark-primary">سجل تنفيذ الصفقات</h3>
             <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">اضغط على أي زوج للدخول مباشرة إلى المنصة</p>
           </div>
-          <span id="tradeCountBadge" data-design-text-token="label-sm" class="px-gutter-md py-gutter-xs rounded-full backdrop-blur-md bg-dark-primary-container/20 border border-dark-primary/40 font-mono text-label-sm text-dark-primary tabular-nums">2 صفقات</span>
+          <span id="tradeCountBadge" data-design-text-token="label-sm" class="px-gutter-md py-gutter-xs rounded-full backdrop-blur-md bg-dark-primary-container/20 border border-dark-primary/40 font-mono text-label-sm text-dark-primary tabular-nums">0 صفقات</span>
         </header>
 
         <div id="tradeLogList" class="flex flex-col gap-gutter-sm">
-          <!-- Trade Row 1 -->
-          <div class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
-            <div class="flex items-center gap-gutter-sm">
-              <button type="button" onclick="openPairInPlatform(&#39;XAU/USD&#39;)" class="glass-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md backdrop-blur-md bg-dark-primary-container/20 border border-dark-primary/50 text-dark-primary hover:bg-dark-primary-container/35 active:scale-95 transition-transform duration-state-change">
-                <span class="font-mono text-label-sm tabular-nums" dir="ltr">XAU/USD</span>
-                <span class="material-symbols-outlined text-body-sm" aria-hidden="true">open_in_new</span>
-              </button>
-              <div class="flex flex-col">
-                <span data-design-text-token="label-sm" class="font-label text-label-sm text-success">شراء • نسخ المدير</span>
-                <span data-design-text-token="body-sm" class="font-mono text-body-sm text-dark-on-surface-variant tabular-nums" dir="ltr">2,642.80</span>
-              </div>
-            </div>
-            <span data-design-text-token="label-lg" class="font-mono text-label-lg text-success tabular-nums" dir="ltr">+$28.40</span>
-          </div>
-
-          <!-- Trade Row 2 -->
-          <div class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
-            <div class="flex items-center gap-gutter-sm">
-              <button type="button" onclick="openPairInPlatform(&#39;BTC/USDT&#39;)" class="glass-btn inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md backdrop-blur-md bg-dark-primary-container/20 border border-dark-primary/50 text-dark-primary hover:bg-dark-primary-container/35 active:scale-95 transition-transform duration-state-change">
-                <span class="font-mono text-label-sm tabular-nums" dir="ltr">BTC/USDT</span>
-                <span class="material-symbols-outlined text-body-sm" aria-hidden="true">open_in_new</span>
-              </button>
-              <div class="flex flex-col">
-                <span data-design-text-token="label-sm" class="font-label text-label-sm text-success">شراء • استراتيجية الزخم</span>
-                <span data-design-text-token="body-sm" class="font-mono text-body-sm text-dark-on-surface-variant tabular-nums" dir="ltr">94,120.00</span>
-              </div>
-            </div>
-            <span data-design-text-token="label-lg" class="font-mono text-label-lg text-success tabular-nums" dir="ltr">+$36.10</span>
+          <div class="rounded-lg bg-dark-surface-container border border-dark-outline-variant p-gutter-lg text-center">
+            <span class="material-symbols-outlined text-dark-on-surface-variant text-2xl" aria-hidden="true">receipt_long</span>
+            <p class="mt-2 text-dark-on-surface-variant text-body-sm">لا توجد صفقات مسجلة بعد</p>
+            <p class="mt-1 text-dark-on-surface-variant text-xs">سيظهر السجل فقط عند ربط مصدر تنفيذ حقيقي وتلقي بيانات صفقة مؤكدة</p>
           </div>
         </div>
       </section>
@@ -623,4 +599,55 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <span data-design-text-token="label-lg" class="font-label text-label-lg">سجل العمليات</span>
           </button>
 
-          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="notify(&#39;الإعدادات المتقدمة&#39;)" class="glass-btn h-full flex flex-col items-center justify-center gap-gutter-sm p-gutter-lg rounded-lg backdrop-blur-md bg-dark-surface-container-high/55 border border-dark-primary/35 text-dark-on-surface hover:border-dark-primary active:
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="notify(&#39;الإعدادات المتقدمة&#39;)" class="glass-btn h-full flex flex-col items-center justify-center gap-gutter-sm p-gutter-lg rounded-lg backdrop-blur-md bg-dark-surface-container-high/55 border border-dark-primary/35 text-dark-on-surface hover:border-dark-primary active:scale-95 transition-transform duration-state-change">
+            <span class="material-symbols-outlined text-dark-primary" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">إعدادات متقدمة</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="notify(&#39;مركز المساعدة&#39;)" class="glass-btn h-full flex flex-col items-center justify-center gap-gutter-sm p-gutter-lg rounded-lg backdrop-blur-md bg-dark-surface-container-high/55 border border-dark-primary/35 text-dark-on-surface hover:border-dark-primary active:scale-95 transition-transform duration-state-change">
+            <span class="material-symbols-outlined text-dark-primary" aria-hidden="true">support_agent</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">الدعم والمساعدة</span>
+          </button>
+
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="notify(&#39;ملف المستخدم&#39;)" class="glass-btn h-full flex flex-col items-center justify-center gap-gutter-sm p-gutter-lg rounded-lg backdrop-blur-md bg-dark-surface-container-high/55 border border-dark-primary/35 text-dark-on-surface hover:border-dark-primary active:scale-95 transition-transform duration-state-change">
+            <span class="material-symbols-outlined text-dark-primary" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">الملف الشخصي</span>
+          </button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="text-center py-gutter-lg flex flex-col items-center gap-gutter-xs">
+      <span data-design-text-token="label-lg" class="font-label text-label-lg text-dark-primary">Oscar Trader AI</span>
+      <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">
+        واجهة إدارة التداول الذكي © 2026 — واجهة تجريبية لا تمثل نتائج تداول حقيقية
+      </p>
+    </footer>
+
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" role="status" aria-live="polite" class="fixed bottom-5 left-1/2 -translate-x-1/2 translate-y-24 opacity-0 pointer-events-none z-50 px-gutter-xl py-gutter-md rounded-lg backdrop-blur-md bg-dark-surface-container-high/90 border border-dark-primary text-dark-on-surface font-body text-body-md transition-all duration-surface-enter"></div>
+
+  <script>
+    let running = false;
+    let totalProfit = 0;
+    let tradeTimer = null;
+    let audioCtx = null;
+
+    function getAudioCtx() {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playWolfHowl() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+ 

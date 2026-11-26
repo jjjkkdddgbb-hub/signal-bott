@@ -1,1236 +1,720 @@
 # -*- coding: utf-8 -*-
 import os
-import re
+import sys
+import glob
+import json
 import time
 import hashlib
-import secrets
-import json as json_lib
-from functools import wraps
-from flask import (
-    Flask, render_template, request, redirect,
-    url_for, session, flash, jsonify, make_response, Response
-)
+import asyncio
+import threading
+import logging
 
+os.environ['NO_PROXY'] = '127.0.0.1,localhost'
+os.environ['no_proxy'] = '127.0.0.1,localhost'
+
+from pyquotex.stable_api import Quotex
 from database import (
-    init_db, get_db, get_setting, set_setting, get_secret_setting,
-    set_secret_setting, save_user_session, clear_user_session, db_info,
-    get_events, last_event_id,
+    get_db, get_setting, get_secret_setting, get_session_plain, now_iso, add_event,
 )
-from license_manager import (
-    generate_key, validate_key, get_all_licenses,
-    deactivate_key, reactivate_key, delete_key, reset_device,
-    is_key_valid, KEY_DURATION_OPTIONS,
-)
-from quotex_manager import copy_manager
-from assets import OTC_ASSETS, REAL_ASSETS, EXPIRY_OPTIONS
-from notify import send_telegram_text, telegram_configured
-import strategies
-
-app = Flask(__name__)
 
 
-def _make_secret_key():
-    explicit = (os.environ.get("FLASK_SECRET_KEY") or "").strip()
-    if explicit:
-        return explicit
-    # إذا لم يضبط المشرف مفتاحاً نشتقه من مفتاح التشفير، فلا تنتهي الجلسات عند كل إعادة تشغيل
-    base = os.environ.get("ENCRYPTION_KEY") or secrets.token_hex(32)
-    return hashlib.sha256(("flask-session:" + base).encode()).hexdigest()
-
-
-app.secret_key = _make_secret_key()
-app.config["PERMANENT_SESSION_LIFETIME"] = 60 * 60 * 24 * 30
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-# اختياري: إذا ضبطته تصبح واجهات /api/admin/* تحتاج هذا الرمز في الهيدر X-Admin-Token
-ADMIN_API_TOKEN = (os.environ.get("ADMIN_API_TOKEN") or "").strip()
-DEVICE_COOKIE = "oscar_device"
-APK_DOWNLOAD_URL = os.environ.get("APK_DOWNLOAD_URL", "#")
-
-try:
-    init_db()
-except Exception as _e:
-    print(f"[APP] init_db failed: {_e}", flush=True)
-
-
-# ==================== أدوات عامة ====================
-
-_attempts = {}
-
-
-def too_many_attempts(bucket, limit=8, window=600):
-    """حماية بسيطة من تخمين المفاتيح وكلمة المرور."""
-    ip = (request.headers.get("X-Forwarded-For", request.remote_addr) or "?").split(",")[0].strip()
-    now = time.time()
-    k = f"{bucket}:{ip}"
-    hits = [t for t in _attempts.get(k, []) if now - t < window]
-    if len(hits) >= limit:
-        _attempts[k] = hits
-        return True
-    hits.append(now)
-    _attempts[k] = hits
-    return False
-
-
-@app.after_request
-def add_headers(response):
-    if request.path.startswith("/admin") or request.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    return response
-
-
-@app.errorhandler(Exception)
-def on_error(e):
-    code = getattr(e, "code", 500)
-    if not isinstance(code, int):
-        code = 500
-    if code == 404:
-        if request.path.startswith("/api/"):
-            return jsonify({"ok": False, "error": "not_found"}), 404
-        return redirect(url_for("index"))
-    print(f"[ERROR] {request.path}: {type(e).__name__}: {e}", flush=True)
-    if request.path.startswith("/api/"):
-        return jsonify({"ok": False, "error": "حدث خطأ في الخادم، حاول بعد قليل"}), 500
-    return (
-        "<meta charset='utf-8'><body style='font-family:sans-serif;background:#0b1220;color:#e8eefc;"
-        "text-align:center;padding:60px'><h2>حدث خطأ مؤقت</h2>"
-        "<p>أعد تحميل الصفحة بعد لحظات.</p><p><a style='color:#e3b341' href='/'>العودة للرئيسية</a></p>",
-        500,
-    )
-
-
-# ==================== ربط المفتاح بجهاز واحد ====================
-_DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
-WEB_USER_LOGIN = os.environ.get("WEB_USER_LOGIN", "0") == "1"
-
-
-@app.before_request
-def _device_guard():
-    """كل مفتاح يعمل على جهاز واحد فقط: أول جهاز يستخدمه يُسجَّل، وأي جهاز آخر يُرفض."""
-    p = request.path
-    if request.method == "OPTIONS":
-        return None
-    if p.startswith("/api/app/"):
-        key = p.rstrip("/").split("/")[-1].strip().upper()
-    elif p == "/api/link":
-        key = str((request.get_json(silent=True) or {}).get("license_key", "")).strip().upper()
-    else:
-        return None
-    if not key:
-        return None
-    dev = (request.headers.get("X-Device-Id") or "").strip()
-    conn = get_db()
+def _patch_pyquotex_domain():
     try:
-        row = conn.execute("SELECT device_ip FROM licenses WHERE key = ?", (key,)).fetchone()
-        if row is None:
-            return None  # مفتاح غير موجود: يتولى المسار نفسه الرد
-        if not _DEVICE_RE.match(dev):
-            return jsonify({"ok": False, "error": "حدّث تطبيق Oskarix إلى آخر نسخة", "device_locked": True}), 403
-        bound = row["device_ip"] or ""
-        if not bound:
-            conn.execute(
-                "UPDATE licenses SET device_ip = ? WHERE key = ? AND (device_ip IS NULL OR device_ip = '')",
-                (dev, key),
-            )
-            conn.commit()
-            bound = (conn.execute("SELECT device_ip FROM licenses WHERE key = ?", (key,)).fetchone()["device_ip"]) or ""
-    finally:
-        conn.close()
-    if bound != dev:
-        return jsonify({"ok": False, "error": "هذا المفتاح مستخدم على جهاز آخر", "device_locked": True}), 403
-    return None
-
-
-def clear_user_cache(user_id):
-    try:
-        copy_manager.clear_cache(user_id)
+        for module_name in list(sys.modules.keys()):
+            if module_name.startswith('pyquotex'):
+                mod = sys.modules[module_name]
+                for attr_name in dir(mod):
+                    try:
+                        attr = getattr(mod, attr_name)
+                        if isinstance(attr, str) and 'qxbroker.com' in attr:
+                            setattr(mod, attr_name, attr.replace('qxbroker.com', 'quotex.com'))
+                    except Exception:
+                        pass
     except Exception:
         pass
 
 
-def login_required(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        wants_json = request.path.startswith("/api/")
-        key = session.get("license_key")
-        if not key:
-            if wants_json:
-                return jsonify({"ok": False, "error": "unauthorized"}), 401
-            return redirect(url_for("index"))
-        ok, msg = is_key_valid(key)
-        if not ok:
-            session.clear()
-            if wants_json:
-                return jsonify({"ok": False, "error": msg}), 401
-            flash(msg, "error")
-            return redirect(url_for("index"))
-        return f(*args, **kwargs)
-    return decorated
+# يجب استدعاء التعديل بعد استيراد pyquotex حتى تكون الوحدات موجودة في sys.modules
+_patch_pyquotex_domain()
+
+HOSTS_TO_TRY = ["quotex.com"]
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+CONNECT_TIMEOUT = 40
+STATS_TTL_OK = 180
+STATS_TTL_FAIL = 600
 
 
-def admin_required(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if not session.get("is_admin"):
-            return redirect(url_for("admin"))
-        return f(*args, **kwargs)
-    return decorated
-
-
-def admin_api(f):
-    """واجهات تطبيق المدير. إذا لم يُضبط ADMIN_API_TOKEN تبقى مفتوحة كما كانت (للتوافق)."""
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if ADMIN_API_TOKEN:
-            given = request.headers.get("X-Admin-Token", "")
-            if not (session.get("is_admin") or secrets.compare_digest(given, ADMIN_API_TOKEN)):
-                return jsonify({"ok": False, "error": "unauthorized"}), 401
-        return f(*args, **kwargs)
-    return decorated
-
-
-def get_user(key):
-    conn = get_db()
-    row = conn.execute("SELECT * FROM users WHERE license_key = ?", (key,)).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
-
-def ensure_user(key):
-    user = get_user(key)
-    if user is None:
-        conn = get_db()
-        conn.execute("INSERT OR IGNORE INTO users (license_key) VALUES (?)", (key,))
-        conn.commit()
-        conn.close()
-        user = get_user(key)
-    return user
-
-
-# ==================== منطق مشترك (للتطبيق وللموقع) ====================
-
-def build_user_info(key):
-    user = ensure_user(key)
-    return {
-        "ok": True,
-        "key": key,
-        "linked": bool(user.get("quotex_ssid") or user.get("quotex_cookies")),
-        "email": user.get("quotex_email") or "",
-        "account_type": user.get("account_type") or "demo",
-        "trade_mode": user.get("trade_mode") or "percent",
-        "trade_value": float(user.get("trade_value") or 1.0),
-        "max_loss_value": float(user.get("max_loss_value") or 0),
-        "max_profit_value": float(user.get("max_profit_value") or 0),
-        "is_copying": bool(user.get("is_copying")),
-        "is_auto_trading": bool(user.get("is_auto_trading")),
-        "settings_locked": bool(user.get("settings_locked")),
-        "start_balance": user.get("start_balance"),
-        "notification": user.get("last_notification") or "",
-        "admin_auto_enabled": get_setting("admin_auto_enabled", "1") == "1",
-        "strategy": strategies.parse_list(user.get("strategy"))[0],
-        "selected_strategies": strategies.parse_list(user.get("strategy")),
-        "strategies": strategies.public_list(),
-        "rest_mode": get_setting("quotex_rest", "0") == "1",
-        "last_event_id": last_event_id(user["id"]),
-        "background_version": get_setting("app_background_version", "0"),
-    }
-
-
-def do_save_and_enable(key, data):
-    """يرجع (dict, status_code)."""
+def _read_session_file(email):
+    folders = [os.getcwd()]
     try:
-        account_type = data.get("account_type", "demo")
-        trade_mode = data.get("trade_mode", "percent")
-        trade_value = float(data.get("trade_value", 1.0))
-        max_loss_value = float(data.get("max_loss_value", 0))
-        max_profit_value = float(data.get("max_profit_value", 0))
-        enable_type = data.get("enable_type", "copy")
-        raw_strats = data.get("strategies")
-        if not raw_strats:
-            raw_strats = data.get("strategy") or strategies.DEFAULT_STRATEGY
-        selected = strategies.parse_list(raw_strats)
-    except (ValueError, TypeError):
-        return {"ok": False, "error": "قيم غير صحيحة"}, 400
-
-    if account_type not in ("demo", "live"):
-        account_type = "demo"
-    if trade_mode not in ("percent", "fixed"):
-        trade_mode = "percent"
-    if enable_type not in ("copy", "auto"):
-        enable_type = "copy"
-    if trade_mode == "percent":
-        if trade_value < 0.1 or trade_value > 100:
-            return {"ok": False, "error": "النسبة يجب أن تكون بين 0.1 و 100"}, 400
-    elif trade_value < 1:
-        return {"ok": False, "error": "المبلغ الثابت 1$ على الأقل"}, 400
-    if max_loss_value < 0 or max_profit_value < 0:
-        return {"ok": False, "error": "القيم يجب أن تكون موجبة"}, 400
-
-    if get_setting("quotex_rest", "0") == "1":
-        return {"ok": False, "error": "🛠️ السيرفر في وضع الراحة مؤقتاً. حاول لاحقاً."}, 400
-    if enable_type == "auto" and get_setting("admin_auto_enabled", "1") != "1":
-        return {"ok": False, "error": "التداول الآلي معطّل حالياً من قبل المدير"}, 400
-    if enable_type == "auto":
-        off = [strategies.name_of(s) for s in selected if not strategies.is_enabled(s)]
-        if off:
-            return {"ok": False, "error": "هذه الاستراتيجيات معطّلة حالياً من المدير: " + "، ".join(off) + ". ألغِ اختيارها أو اختر غيرها."}, 400
-    else:
-        selected = [strategies.DEFAULT_STRATEGY]
-    strategy = strategies.join_list(selected)
-
-    user = get_user(key)
-    if not user:
-        return {"ok": False, "error": "المستخدم غير موجود"}, 400
-    if not (user.get("quotex_ssid") or user.get("quotex_cookies")):
-        return {"ok": False, "error": "اربط حساب Quotex أولاً"}, 400
-
-    is_copying = 1 if enable_type == "copy" else 0
-    is_auto_trading = 1 if enable_type == "auto" else 0
-
-    conn = get_db()
-    conn.execute("UPDATE users SET account_type = ? WHERE license_key = ?", (account_type, key))
-    conn.commit()
-    conn.close()
-
-    fresh_user = get_user(key)
-    clear_user_cache(user["id"])
-    try:
-        stats = copy_manager.run_async(copy_manager.get_user_stats(fresh_user), timeout=90)
-    except Exception as e:
-        return {"ok": False, "error": f"تعذر الاتصال بالحساب: {e}"}, 400
-
-    pending = False
-    if not stats.get("ok"):
-        err = stats.get("error", "تعذر الاتصال")
-        # Quotex يحظر الخادم مؤقتاً: نفعّل الآن، ويُحسب رصيد البداية عند أول اتصال ناجح
-        if _is_network_block(err):
-            pending = True
-            new_start = None
-        else:
-            return {"ok": False, "error": f"تعذر الاتصال بالحساب: {err}"}, 400
-    else:
-        if stats["balance"] <= 0:
-            label = "الحقيقي" if account_type == "live" else "التجريبي"
-            return {"ok": False, "error": f"رصيد حسابك {label} صفر. أضف أموالاً أو غيّر نوع الحساب"}, 400
-        new_start = stats["balance"]
-
-    conn = get_db()
-    conn.execute(
-        "UPDATE users SET trade_mode = ?, trade_value = ?, "
-        "max_loss_value = ?, max_profit_value = ?, settings_locked = 1, "
-        "is_copying = ?, is_auto_trading = ?, start_balance = ?, last_notification = NULL, "
-        "strategy = ?, balance_version = balance_version + 1 WHERE license_key = ?",
-        (trade_mode, trade_value, max_loss_value, max_profit_value,
-         is_copying, is_auto_trading, new_start, strategy, key),
-    )
-    conn.commit()
-    conn.close()
-    clear_user_cache(user["id"])
-    return {
-        "ok": True,
-        "is_copying": bool(is_copying),
-        "is_auto_trading": bool(is_auto_trading),
-        "start_balance": new_start,
-        "balance": new_start or 0,
-        "pending": pending,
-        "account_type": account_type,
-        "strategy": selected[0],
-        "selected_strategies": selected,
-    }, 200
-
-
-def do_stop(key):
-    user = get_user(key)
-    if not user:
-        return {"ok": False, "error": "المستخدم غير موجود"}, 400
-    conn = get_db()
-    conn.execute(
-        "UPDATE users SET is_copying = 0, is_auto_trading = 0, settings_locked = 0, "
-        "start_balance = NULL, last_notification = NULL, balance_version = balance_version + 1 "
-        "WHERE license_key = ?",
-        (key,),
-    )
-    conn.commit()
-    conn.close()
-    clear_user_cache(user["id"])
-    return {"ok": True}, 200
-
-
-def do_clear_notification(key):
-    user = get_user(key)
-    if user:
-        conn = get_db()
-        conn.execute("UPDATE users SET last_notification = NULL WHERE license_key = ?", (key,))
-        conn.commit()
-        conn.close()
-        clear_user_cache(user["id"])
-    return {"ok": True}, 200
-
-
-def do_stats(key, requested_account=""):
-    user = get_user(key)
-    if not user or (not user["quotex_ssid"] and not user["quotex_cookies"]):
-        return {"ok": False, "error": "غير مرتبط"}, 400
-    requested_account = (requested_account or "").strip().lower()
-    view_user = dict(user)
-    if requested_account in ("demo", "live"):
-        view_user["account_type"] = requested_account
-    stats = dict(copy_manager.fetch_stats_sync(view_user))
-    # الرصيد قد يأتي من الذاكرة المؤقتة، لكن حالة التشغيل والإشعار تُقرأ دائماً طازجة
-    # من قاعدة البيانات، حتى ينطفئ المفتاح فوراً عندما يوقفه المدير.
-    stats["is_copying"] = bool(user.get("is_copying"))
-    stats["is_auto_trading"] = bool(user.get("is_auto_trading"))
-    stats["notification"] = user.get("last_notification") or ""
-    stats["strategy"] = strategies.parse_list(user.get("strategy"))[0]
-    return stats, 200
-
-
-def do_unlink(key):
-    user = get_user(key)
-    clear_user_session(key)
-    if user:
-        clear_user_cache(user["id"])
-    return {"ok": True}, 200
-
-
-def _respond(result):
-    payload, status = result
-    return jsonify(payload), status
-
-
-# ==================== صفحات المستخدم ====================
-
-@app.route("/health")
-def health():
-    return "ok"
-
-
-@app.route("/")
-def index():
-    if session.get("license_key"):
-        return redirect(url_for("dashboard"))
-    return render_template("index.html", apk_url=APK_DOWNLOAD_URL)
-
-
-@app.route("/activate", methods=["POST"])
-def activate():
-    if too_many_attempts("activate"):
-        flash("محاولات كثيرة. انتظر بضع دقائق ثم حاول مرة أخرى.", "error")
-        return redirect(url_for("index"))
-    key = request.form.get("license_key", "").strip().upper()
-    device_id = request.cookies.get(DEVICE_COOKIE) or secrets.token_hex(16)
-    result = validate_key(key, device_id=device_id)
-    if not result["success"]:
-        flash(result["error"], "error")
-        return redirect(url_for("index"))
-    session["license_key"] = key
-    session.permanent = True
-    ensure_user(key)
-    resp = make_response(redirect(url_for("dashboard")))
-    resp.set_cookie(
-        DEVICE_COOKIE, device_id, max_age=60 * 60 * 24 * 365 * 2, httponly=True,
-        samesite="Lax", secure=request.headers.get("X-Forwarded-Proto") == "https",
-    )
-    return resp
-
-
-@app.route("/dashboard")
-@login_required
-def dashboard():
-    key = session["license_key"]
-    ensure_user(key)
-    return render_template("dashboard.html", license_key=key, apk_url=APK_DOWNLOAD_URL)
-
-
-@app.route("/app_login/<key>")
-def app_login(key):
-    if not WEB_USER_LOGIN:
-        return "<meta charset='utf-8'><h2>⚠️ الدخول من المتصفح غير متاح</h2><p>استخدم تطبيق Oskarix على جهازك.</p>", 403
-    key = key.strip().upper()
-    ok, msg = is_key_valid(key)
-    if not ok:
-        return f"<h2>⚠️ خطأ</h2><p>{msg}</p>", 403
-    session["license_key"] = key
-    session.permanent = True
-    ensure_user(key)
-    return redirect(url_for("dashboard"))
-
-
-@app.route("/logout")
-def logout():
-    session.clear()
-    return redirect(url_for("index"))
-
-
-# ---------- واجهات لوحة المستخدم في الموقع (تعتمد على الجلسة) ----------
-
-@app.route("/api/me")
-@login_required
-def api_me():
-    return jsonify(build_user_info(session["license_key"]))
-
-
-@app.route("/api/start", methods=["POST"])
-@login_required
-def api_start():
-    return _respond(do_save_and_enable(session["license_key"], request.get_json(silent=True) or {}))
-
-
-@app.route("/api/stop", methods=["POST"])
-@login_required
-def api_stop():
-    return _respond(do_stop(session["license_key"]))
-
-
-@app.route("/api/clear_notification", methods=["POST"])
-@login_required
-def api_clear_notification():
-    return _respond(do_clear_notification(session["license_key"]))
-
-
-@app.route("/api/stats")
-@login_required
-def api_stats():
-    return _respond(do_stats(session["license_key"], request.args.get("account", "")))
-
-
-@app.route("/api/unlink", methods=["POST"])
-@login_required
-def api_unlink():
-    return _respond(do_unlink(session["license_key"]))
-
-
-# ==================== API لتطبيق المستخدم (Oscar Linker) ====================
-
-def _app_key_or_error(key):
-    key = key.strip().upper()
-    ok, msg = is_key_valid(key)
-    if not ok:
-        return None, (jsonify({"ok": False, "error": msg}), 403)
-    return key, None
-
-
-@app.route("/api/app/user_info/<key>")
-def api_app_user_info(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    info = build_user_info(key)
-    info.pop("key", None)
-    return jsonify(info)
-
-
-@app.route("/api/app/events/<key>")
-def api_app_events(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    user = ensure_user(key)
-    after = request.args.get("after", default=0, type=int)
-    out = []
-    for e in get_events(user["id"], after, 40):
-        out.append({
-            "id": e["id"], "kind": e["kind"], "asset": e["asset"], "direction": e["direction"],
-            "amount": e["amount"], "strategy": e["strategy"],
-            "strategy_name": strategies.name_of(e["strategy"]) if e["strategy"] else "نسخ صفقات المدير",
-            "source": e["source"], "note": e["note"], "at": e["created_at"],
-        })
-    return jsonify({"ok": True, "events": out, "latest_id": last_event_id(user["id"])})
-
-
-@app.route("/api/app/background/<key>")
-def api_app_background(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    raw = get_setting("app_background", "")
-    if not raw or "," not in raw:
-        return jsonify({"ok": False, "error": "no_background"}), 404
-    import base64
-    head, b64 = raw.split(",", 1)
-    mime = head.split(";")[0].replace("data:", "") or "image/jpeg"
-    try:
-        data = base64.b64decode(b64)
+        import pyquotex
+        folders.append(os.path.dirname(pyquotex.__file__))
     except Exception:
-        return jsonify({"ok": False, "error": "bad_background"}), 404
-    resp = Response(data, mimetype=mime)
-    resp.headers["Cache-Control"] = "private, max-age=3600"
-    return resp
+        pass
+    for folder in folders:
+        for path in glob.glob(os.path.join(folder, "**", "session*.json"), recursive=True):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if email and isinstance(data, dict):
+                    entry = data.get(email) or {}
+                    if entry.get("token"):
+                        return entry.get("cookies"), entry.get("token")
+            except Exception:
+                continue
+    return None, None
 
 
-@app.route("/api/app/save_and_enable/<key>", methods=["POST"])
-def api_app_save_and_enable(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    return _respond(do_save_and_enable(key, request.get_json(silent=True) or {}))
-
-
-@app.route("/api/app/stop_trading/<key>", methods=["POST"])
-def api_app_stop_trading(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    return _respond(do_stop(key))
-
-
-@app.route("/api/app/clear_notification/<key>", methods=["POST"])
-def api_app_clear_notification(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    return _respond(do_clear_notification(key))
-
-
-@app.route("/api/app/session_stats/<key>")
-def api_app_session_stats(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    return _respond(do_stats(key, request.args.get("account", "")))
-
-
-@app.route("/api/app/unlink/<key>", methods=["POST"])
-def api_app_unlink(key):
-    key, err = _app_key_or_error(key)
-    if err:
-        return err
-    return _respond(do_unlink(key))
-
-
-def _is_network_block(err):
-    """أخطاء سببها حظر/ازدحام الاتصال بـ Quotex وليس خطأ في الجلسة نفسها."""
-    e = str(err or "").lower()
-    return any(w in e for w in ("rate_limited", "429", "rejected", "cooldown", "timeout", "refused", "rest_mode"))
-
-
-
-@app.route("/api/link", methods=["POST"])
-def api_link():
-    data = request.get_json(silent=True) or {}
-    key = str(data.get("license_key", "")).strip().upper()
-    ssid = str(data.get("ssid", "")).strip()
-    cookies = str(data.get("cookies", "")).strip()
-    email = str(data.get("email", "")).strip()
-    ok, msg = is_key_valid(key)
-    if not ok:
-        return jsonify({"ok": False, "error": msg}), 403
-    if not ssid and not cookies:
-        return jsonify({"ok": False, "error": "لا توجد جلسة"}), 400
-    ensure_user(key)
-    try:
-        check = copy_manager.run_async(copy_manager.test_session(ssid or "", cookies or None), timeout=90)
-    except Exception as e:
-        check = {"success": False, "error": str(e)}
-    unverified = False
-    if not check.get("success"):
-        err = check.get("error", "الجلسة لا تعمل")
-        # Quotex يحظر اتصال الخادم مؤقتاً (429): نحفظ الجلسة كما التقطها التطبيق ولا نرفضها
-        if len(ssid) >= 25 and _is_network_block(err):
-            unverified = True
-        else:
-            return jsonify({"ok": False, "error": err}), 400
-    final_ssid = check.get("ssid", "") or ssid
-    user = get_user(key)
-    save_user_session(key, final_ssid, cookies, email)
-    if user:
-        clear_user_cache(user["id"])
-    return jsonify({"ok": True, "ssid_extracted": bool(final_ssid and not ssid), "unverified": unverified})
-
-
-# ==================== API لتطبيق المدير (Oscar Admin) ====================
-
-@app.route("/api/admin/is_linked")
-@admin_api
-def api_admin_is_linked():
-    ssid = get_secret_setting("master_ssid")
-    is_valid_ssid = bool(ssid and not (ssid.startswith('<') or 'object at 0x' in ssid))
-    return jsonify({
-        "linked": is_valid_ssid,
-        "account_type": get_setting("master_account_type", "demo"),
-    })
-
-
-@app.route("/api/admin/link_master", methods=["POST"])
-@admin_api
-def api_admin_link_master():
-    data = request.get_json(silent=True) or {}
-    ssid = str(data.get("ssid", "")).strip()
-    cookies = str(data.get("cookies", "")).strip()
-
-    if not ssid and not cookies:
-        return jsonify({"ok": False, "error": "لا توجد جلسة"}), 400
-
-    try:
-        check = copy_manager.run_async(copy_manager.test_session(ssid or "", cookies or None), timeout=90)
-    except Exception as e:
-        check = {"success": False, "error": str(e)}
-
-    unverified = False
-    if not check.get("success"):
-        err = check.get("error", "الجلسة لا تعمل")
-        if len(ssid) >= 25 and _is_network_block(err):
-            unverified = True
-        else:
-            return jsonify({"ok": False, "error": err}), 400
-
-    final_ssid = check.get("ssid", "") or ssid
-    set_secret_setting("master_ssid", final_ssid)
-    set_secret_setting("master_cookies", cookies)
-    print(f"[LINK_MASTER] Saved ssid prefix={final_ssid[:20] if final_ssid else 'none'}", flush=True)
-    return jsonify({"ok": True})
-
-
-@app.route("/api/admin/raw", methods=["POST"])
-@admin_api
-def api_admin_raw():
-    data = request.get_json(silent=True) or {}
-    raw = str(data.get("raw", ""))[:600]
-    print(f"[RAW] {raw[:120]}", flush=True)
-    return jsonify({"ok": True})
-
-
-@app.route("/api/admin/realtime_trade", methods=["POST"])
-@admin_api
-def api_admin_realtime_trade():
-    data = request.get_json(silent=True) or {}
-
-    raw = str(data.get("raw", "")).strip()
-    if raw:
-        m = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', raw)
-        if not m:
-            return jsonify({"ok": False, "error": "no json"}), 400
+def _extract_ssid_string(obj):
+    if obj is None:
+        return None
+    if isinstance(obj, str):
+        if obj.startswith('<') and 'object at 0x' in obj:
+            return None
+        return obj
+    if isinstance(obj, (bytes, bytearray)):
         try:
-            p = json_lib.loads(m.group(0))
+            return obj.decode('utf-8')
+        except Exception:
+            return None
+    for attr in ('value', 'token', 'ssid', 'session', 'string', 'text'):
+        try:
+            if hasattr(obj, attr):
+                val = getattr(obj, attr)
+                if isinstance(val, str) and val and not (val.startswith('<') and 'object at 0x' in val):
+                    return val
+        except Exception:
+            pass
+    return None
+
+
+class QuotexCopyManager:
+    def __init__(self):
+        self.master_client = None
+        self._loop = None
+        self._thread = None
+        self._loop_lock = threading.Lock()
+        self._ready = threading.Event()
+        self._stats_cache = {}
+        self._tasks = set()
+        self._last_attempt = {}
+        self._fail_count = {}
+        # حماية عامة من حظر Quotex (خطأ 429): عند حدوثه نوقف كل محاولات الاتصال فترة
+        self._block_until = 0.0
+        self._block_level = 0
+        self._connect_sem = None
+
+    def _get_connect_sem(self):
+        if self._connect_sem is None:
+            self._connect_sem = asyncio.Semaphore(2)
+        return self._connect_sem
+
+    # ---------- حماية 429 ----------
+    def rate_limit_remaining(self):
+        """كم ثانية متبقية على انتهاء إيقاف الاتصال (0 = لا يوجد إيقاف)."""
+        return max(0, int(self._block_until - time.time()))
+
+    def note_rate_limit(self):
+        """يُستدعى عند ظهور 429: يوقف الاتصال 15 دقيقة، ثم 30، ثم ساعة."""
+        self._block_level = min(self._block_level + 1, 5)
+        wait = {1: 900, 2: 1800, 3: 3600, 4: 7200, 5: 14400}[self._block_level]
+        self._block_until = time.time() + wait
+        print(f"[QX] 429 من Quotex — إيقاف كل محاولات الاتصال {wait // 60} دقيقة", flush=True)
+
+    def note_connect_ok(self):
+        self._block_level = 0
+
+    def sniffed_429(self):
+        """مكتبة pyquotex تكتب خطأ 429 في السجل فقط، فنلتقطه من هناك (مرة كل دقيقتين كحد أقصى)."""
+        now = time.time()
+        if now - getattr(self, "_last_sniff", 0) > 120 and self.rate_limit_remaining() == 0:
+            self._last_sniff = now
+            self.note_rate_limit()
+
+    @staticmethod
+    def is_rate_limit_error(msg):
+        m = str(msg).lower()
+        return "429" in m or "too many" in m or "rate limit" in m
+
+    def start_background_loop(self):
+        with self._loop_lock:
+            if self._thread and self._thread.is_alive() and self._loop is not None:
+                return
+            self._ready.clear()
+
+            def run_loop():
+                self._loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(self._loop)
+                self._connect_sem = asyncio.Semaphore(2)
+                self._ready.set()
+                self._loop.run_forever()
+
+            self._thread = threading.Thread(target=run_loop, daemon=True)
+            self._thread.start()
+            if not self._ready.wait(timeout=10) or self._loop is None:
+                raise RuntimeError("Failed to start background asyncio event loop")
+
+    def run_async(self, coro, timeout=300):
+        try:
+            self.start_background_loop()
+        except Exception:
+            coro.close()
+            raise
+        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        try:
+            return future.result(timeout=timeout)
+        except Exception:
+            future.cancel()
+            raise
+
+    def submit(self, coro):
+        try:
+            self.start_background_loop()
+        except Exception:
+            coro.close()
+            raise
+        return asyncio.run_coroutine_threadsafe(coro, self._loop)
+
+    def _track(self, task):
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def get_cached_stats(self, user_id):
+        item = self._stats_cache.get(user_id)
+        if not item:
+            return None
+        if time.time() - item["ts"] > item["ttl"]:
+            return None
+        return item["data"]
+
+    def set_cached_stats(self, user_id, data, ttl):
+        self._stats_cache[user_id] = {"data": data, "ts": time.time(), "ttl": ttl}
+
+    def clear_cache(self, user_id):
+        self._stats_cache.pop(user_id, None)
+
+    def fetch_stats_sync(self, user):
+        cached = self.get_cached_stats(user["id"])
+        if cached:
+            return cached
+        try:
+            stats = self.run_async(self.get_user_stats(user), timeout=90)
         except Exception as e:
-            print(f"[REALTIME] JSON parse error: {e}", flush=True)
-            return jsonify({"ok": False, "error": "parse fail"}), 400
-    else:
-        p = data
+            stats = {"ok": False, "error": str(e) or "timeout"}
+        ttl = STATS_TTL_OK if stats.get("ok") else STATS_TTL_FAIL
+        self.set_cached_stats(user["id"], stats, ttl)
+        return stats
 
-    asset = p.get("asset") or p.get("symbol") or p.get("instrument") or p.get("pair")
-    amount = p.get("amount") or p.get("sum") or p.get("price") or p.get("investment")
-    action = p.get("action") if "action" in p else p.get("direction", p.get("side"))
-    expiry = p.get("time") or p.get("duration") or p.get("expiry") or 60
+    def _make_client(self, ssid, cookies, host):
+        client = Quotex(email="", password="", lang="en", host=host)
+        args = {"user_agent": USER_AGENT}
+        if ssid:
+            args["ssid"] = ssid
+        if cookies:
+            args["cookies"] = cookies
+        client.set_session(**args)
+        return client
 
-    print(f"[REALTIME] Parsed: asset={asset} action={action} amount={amount} expiry={expiry}", flush=True)
+    async def _connect_any_host(self, ssid, cookies, user_id=None, bypass_cooldown=False):
+        # وضع الراحة: المشرف أوقف كل اتصالات Quotex مؤقتاً
+        if get_setting("quotex_rest", "0") == "1":
+            return None, None, "rest_mode: السيرفر في وضع الراحة مؤقتاً"
 
-    if not asset or not amount:
-        return jsonify({"ok": False, "error": "missing fields"}), 400
+        # إيقاف عام بعد خطأ 429
+        remaining = self.rate_limit_remaining()
+        if remaining > 0:
+            return None, None, f"rate_limited: Quotex حظر الاتصال مؤقتاً، أعد المحاولة بعد {remaining // 60 + 1} دقيقة"
 
-    dir_str = None
-    if action in (1, "call", "up", True):
-        dir_str = "call"
-    elif action in (-1, "put", "down", False):
-        dir_str = "put"
+        if user_id is not None and not bypass_cooldown:
+            now = time.time()
+            last = self._last_attempt.get(user_id, 0)
+            fails = self._fail_count.get(user_id, 0)
+            if fails >= 5:
+                cooldown = 3600
+            elif fails >= 3:
+                cooldown = 1800
+            elif fails >= 2:
+                cooldown = 900
+            elif fails >= 1:
+                cooldown = 300
+            else:
+                cooldown = 0
+            if now - last < cooldown:
+                wait = int(cooldown - (now - last))
+                return None, None, f"cooldown ({wait}s, {fails} prev fails)"
+            self._last_attempt[user_id] = now
 
-    if not dir_str:
-        return jsonify({"ok": False, "error": "bad direction"}), 400
+        last_error = "unknown"
+        sem = self._get_connect_sem()
+        for host in HOSTS_TO_TRY:
+            client = None
+            try:
+                # لا أكثر من اتصالين في نفس اللحظة + فاصل قصير، حتى لا يعتبرنا Quotex هجوماً
+                async with sem:
+                    client = self._make_client(ssid, cookies, host)
+                    check, msg = await asyncio.wait_for(client.connect(), timeout=CONNECT_TIMEOUT)
+                    await asyncio.sleep(1.0)
+                if check:
+                    extracted = ssid or None
+                    if not extracted:
+                        try:
+                            api = getattr(client, 'api', None)
+                            if api and hasattr(api, 'ssid'):
+                                extracted = _extract_ssid_string(api.ssid)
+                        except Exception:
+                            pass
+                    if user_id is not None and not bypass_cooldown:
+                        self._fail_count[user_id] = 0
+                    self.note_connect_ok()
+                    return client, extracted, "OK"
+                last_error = str(msg)
+                await self._safe_close(client)
+            except asyncio.TimeoutError:
+                last_error = "timeout"
+                if client:
+                    await self._safe_close(client)
+            except Exception as e:
+                last_error = f"{type(e).__name__}: {e}"
+                if client:
+                    await self._safe_close(client)
 
-    try:
-        amount_f = float(amount)
-        expiry_i = int(expiry)
-    except (ValueError, TypeError):
-        return jsonify({"ok": False, "error": "bad numbers"}), 400
+        if self.is_rate_limit_error(last_error):
+            self.note_rate_limit()
+        if user_id is not None and not bypass_cooldown:
+            self._fail_count[user_id] = self._fail_count.get(user_id, 0) + 1
+        return None, None, last_error
 
-    try:
-        result = copy_manager.run_async(
-            copy_manager.broadcast_trade(asset, dir_str, amount_f, expiry_i, "TIMER", skip_master=True),
-            timeout=300
-        )
-    except Exception as e:
-        print(f"[REALTIME] Exception: {e}", flush=True)
-        result = {"success": False, "error": str(e)}
+    async def _safe_close(self, client):
+        if client is None:
+            return
+        try:
+            await client.close()
+        except Exception:
+            pass
 
-    copied = result.get("copied_count", 0)
-    total = result.get("total_followers", 0)
-    print(f"[REALTIME] Copied {copied}/{total} for {asset} {dir_str} ${amount_f} ({expiry_i}s)", flush=True)
+    async def _switch_account(self, client, account_type):
+        try:
+            target = "PRACTICE" if account_type == "demo" else "REAL"
+            await client.change_account(target)
+            await asyncio.sleep(1)
+            return True
+        except Exception:
+            return False
 
-    if result.get("success"):
-        return jsonify({"ok": True, "copied": copied, "total": total})
-    return jsonify({"ok": False, "error": result.get("error", "فشل")}), 400
+    async def _get_balance(self, client):
+        try:
+            bal = await client.get_balance()
+            return float(bal) if bal else 0.0
+        except Exception:
+            return 0.0
 
+    async def test_session(self, ssid, cookies=None):
+        raw_key = f"{ssid or ''}|{cookies or ''}"
+        key_hash = hashlib.sha256(raw_key.encode("utf-8", errors="ignore")).hexdigest()[:16]
+        client, _, msg = await self._connect_any_host(ssid or "", cookies, user_id="test_" + key_hash)
+        if client is None:
+            return {"success": False, "error": msg}
+        try:
+            balance = await self._get_balance(client)
+            return {"success": True, "balance": balance, "ssid": ssid}
+        finally:
+            await self._safe_close(client)
 
-@app.route("/api/admin/toggles")
-@admin_api
-def api_admin_toggles():
-    return jsonify({
-        "ok": True,
-        "auto_enabled": get_setting("admin_auto_enabled", "1") == "1",
-        "bot_enabled": get_setting("admin_bot_enabled", "1") == "1",
-        "strategies": {s["id"]: s["enabled"] for s in strategies.public_list()},
-    })
+    async def connect_master(self):
+        ssid = get_secret_setting("master_ssid")
+        cookies = get_secret_setting("master_cookies")
+        if ssid and (ssid.startswith('<') or 'object at 0x' in ssid):
+            ssid = None
+        if not ssid and not cookies:
+            return False, "master_not_linked"
+        if self.master_client:
+            await self._safe_close(self.master_client)
+            self.master_client = None
+        client, _, msg = await self._connect_any_host(ssid or "", cookies, user_id="master")
+        if client is None:
+            return False, msg
+        acct = get_setting("master_account_type", "demo")
+        await self._switch_account(client, acct)
+        self.master_client = client
+        return True, "OK"
 
+    async def get_user_stats(self, user):
+        ssid, cookies = get_session_plain(user)
+        if ssid and (ssid.startswith('<') or 'object at 0x' in ssid):
+            ssid = None
+        if not ssid and not cookies:
+            return {"ok": False, "error": "no_session"}
+        client, _, msg = await self._connect_any_host(ssid or "", cookies, user_id=user.get("id"))
+        if client is None:
+            return {"ok": False, "error": msg}
+        try:
+            await self._switch_account(client, user.get("account_type", "demo"))
+            balance = await self._get_balance(client)
+            start = user.get("start_balance") or balance
+            diff = balance - start
+            pct = (diff / start * 100) if start else 0.0
+            return {
+                "ok": True,
+                "balance": round(balance, 2),
+                "start": round(start, 2),
+                "diff": round(diff, 2),
+                "pct": round(pct, 2),
+                "is_copying": bool(user.get("is_copying")),
+                "is_auto_trading": bool(user.get("is_auto_trading")),
+                "notification": user.get("last_notification"),
+            }
+        finally:
+            await self._safe_close(client)
 
-@app.route("/api/admin/toggle_strategy", methods=["POST"])
-@admin_api
-def api_admin_toggle_strategy():
-    """لتطبيق المدير: {"strategy": "range_bounce", "enabled": true/false}"""
-    data = request.get_json(silent=True) or {}
-    sid = str(data.get("strategy", ""))
-    if not strategies.is_valid(sid):
-        return jsonify({"ok": False, "error": "استراتيجية غير معروفة"}), 400
-    enabled = bool(data.get("enabled"))
-    set_setting(f"strategy_enabled_{sid}", "1" if enabled else "0")
-    stopped = 0
-    if not enabled:
-        stopped = _stop_auto_users(f"⚠️ أوقف المدير استراتيجية «{strategies.name_of(sid)}». اختر استراتيجية أخرى ثم شغّل من جديد.", sid)
-    return jsonify({"ok": True, "strategy": sid, "enabled": enabled, "stopped": stopped})
+    def _check_limits(self, user, balance):
+        start = user.get("start_balance")
+        if not start or start <= 0:
+            return False, ""
+        if not user.get("is_copying") and not user.get("is_auto_trading"):
+            return False, ""
+        diff = balance - start
+        pct = diff / start * 100.0
+        max_loss = user.get("max_loss_value") or 0
+        max_profit = user.get("max_profit_value") or 0
+        if (user.get("trade_mode") or "percent") == "fixed":
+            loss_hit = max_loss > 0 and diff <= -abs(max_loss)
+            profit_hit = max_profit > 0 and diff >= abs(max_profit)
+            loss_txt = f"${abs(diff):.2f}"
+            profit_txt = f"+${diff:.2f}"
+        else:
+            loss_hit = max_loss > 0 and pct <= -abs(max_loss)
+            profit_hit = max_profit > 0 and pct >= abs(max_profit)
+            loss_txt = f"{pct:.2f}% (${abs(diff):.2f})"
+            profit_txt = f"+{pct:.2f}% (${diff:.2f})"
+        tail = f"\nرصيد البداية: ${start:.2f} ← الحالي: ${balance:.2f}"
+        if loss_hit:
+            return True, f"⚠️ تم الوصول لحد الخسارة وإيقاف النسخ تلقائياً.\nخسارة الجلسة: {loss_txt}{tail}"
+        if profit_hit:
+            return True, f"🎉 تم الوصول لهدف الربح وإيقاف النسخ تلقائياً.\nربح الجلسة: {profit_txt}{tail}"
+        return False, ""
 
-
-@app.route("/api/admin/set_auto", methods=["POST"])
-@admin_api
-def api_admin_set_auto():
-    """لتطبيق المدير: {"enabled": false} يوقف التداول الآلي عند كل المستخدمين ويبلغهم."""
-    data = request.get_json(silent=True) or {}
-    enabled = bool(data.get("enabled"))
-    set_setting("admin_auto_enabled", "1" if enabled else "0")
-    stopped = 0
-    if not enabled:
-        stopped = _stop_auto_users("⚠️ تم إيقاف التداول الآلي من قبل المدير. يمكنك تشغيله من جديد عند إعادة تفعيله.")
-    return jsonify({"ok": True, "enabled": enabled, "stopped": stopped})
-
-
-# ==================== لوحة المشرف ====================
-
-@app.route("/admin", methods=["GET", "POST"])
-def admin():
-    if request.method == "POST":
-        if too_many_attempts("admin", limit=6):
-            flash("محاولات كثيرة. انتظر بضع دقائق.", "error")
-            return render_template("admin_login.html")
-        given = request.form.get("password", "")
-        if ADMIN_PASSWORD and secrets.compare_digest(given, ADMIN_PASSWORD):
-            session["is_admin"] = True
-            session.permanent = True
-            return redirect(url_for("admin_panel"))
-        flash("كلمة المرور غير صحيحة", "error")
-    if session.get("is_admin"):
-        return redirect(url_for("admin_panel"))
-    return render_template("admin_login.html", admin_configured=bool(ADMIN_PASSWORD))
-
-
-def _safe_setting(key, default=""):
-    try:
-        return get_setting(key, default) or default
-    except Exception:
-        return default
-
-
-def system_status():
-    di = db_info()
-    try:
-        master_linked = bool(get_secret_setting("master_ssid"))
-    except Exception:
-        master_linked = False
-    return {
-        "db_mode": di["mode"],
-        "db_configured": di["configured"],
-        "db_error": di["error"],
-        "master_linked": master_linked,
-        "master_account": _safe_setting("master_account_type", "demo"),
-        "telegram_ok": telegram_configured(),
-        "signals_env": os.environ.get("ENABLE_SIGNALS", "false").lower() == "true",
-        "bot_status": _safe_setting("bot_status", ""),
-        "bot_status_at": _safe_setting("bot_status_at", ""),
-        "last_signal": _safe_setting("last_signal", ""),
-        "last_signal_at": _safe_setting("last_signal_at", ""),
-        "quotex_block_min": copy_manager.rate_limit_remaining() // 60 + (1 if copy_manager.rate_limit_remaining() else 0),
-        "api_open": not ADMIN_API_TOKEN,
-        "rest_mode": _safe_setting("quotex_rest", "0") == "1",
-        "weak_password": len(ADMIN_PASSWORD) < 10,
-    }
-
-
-@app.route("/admin/panel")
-@admin_required
-def admin_panel():
-    conn = get_db()
-    total_users = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
-    linked_users = conn.execute(
-        "SELECT COUNT(*) AS c FROM users WHERE quotex_ssid IS NOT NULL AND quotex_ssid != ''"
-    ).fetchone()["c"]
-    active_copy = conn.execute("SELECT COUNT(*) AS c FROM users WHERE is_copying = 1").fetchone()["c"]
-    active_auto = conn.execute("SELECT COUNT(*) AS c FROM users WHERE is_auto_trading = 1").fetchone()["c"]
-    users_list = conn.execute(
-        "SELECT license_key, quotex_email, quotex_ssid, account_type, is_copying, is_auto_trading, strategy, "
-        "trade_mode, trade_value, start_balance FROM users ORDER BY created_at DESC"
-    ).fetchall()
-    logs = conn.execute("SELECT * FROM trade_logs ORDER BY created_at DESC LIMIT 30").fetchall()
-    conn.close()
-    return render_template(
-        "admin.html",
-        licenses=get_all_licenses(),
-        total_users=total_users,
-        linked_users=linked_users,
-        active_copy=active_copy,
-        active_auto=active_auto,
-        users_list=[dict(u) for u in users_list],
-        logs=[dict(l) for l in logs],
-        otc_assets=OTC_ASSETS,
-        real_assets=REAL_ASSETS,
-        expiry_options=EXPIRY_OPTIONS,
-        key_duration_options=KEY_DURATION_OPTIONS,
-        admin_auto_enabled=get_setting("admin_auto_enabled", "1") == "1",
-        admin_bot_enabled=get_setting("admin_bot_enabled", "1") == "1",
-        rest_mode=get_setting("quotex_rest", "0") == "1",
-        has_background=bool(get_setting("app_background", "")),
-        strategy_list=strategies.public_list(),
-        strategy_counts=copy_manager.strategy_subscribers(),
-        system=system_status(),
-        tab=request.args.get("tab", "status"),
-    )
-
-
-def _back(tab="status"):
-    return redirect(url_for("admin_panel", tab=tab))
-
-
-@app.route("/admin/create_key", methods=["POST"])
-@admin_required
-def admin_create_key():
-    try:
-        hours = int(request.form.get("hours", 24))
-    except ValueError:
-        hours = 24
-    result = generate_key(hours)
-    if result["success"]:
-        flash(f"✅ تم إنشاء المفتاح: {result['key']}", "success")
-    else:
-        flash(f"❌ فشل: {result['error']}", "error")
-    return _back("keys")
-
-
-@app.route("/admin/delete_key", methods=["POST"])
-@admin_required
-def admin_delete_key():
-    key = request.form.get("key", "").strip()
-    if not key:
-        flash("المفتاح مطلوب", "error")
-        return _back("keys")
-    user = get_user(key)
-    delete_key(key)
-    if user:
-        clear_user_cache(user["id"])
-    flash(f"✅ تم حذف المفتاح {key} وكل بيانات المستخدم نهائياً", "success")
-    return _back("keys")
-
-
-@app.route("/admin/toggle_key", methods=["POST"])
-@admin_required
-def admin_toggle_key():
-    key = request.form.get("key", "")
-    action = request.form.get("action", "")
-    if action == "activate":
-        reactivate_key(key)
-        flash(f"✅ تم تفعيل المفتاح {key}", "success")
-    else:
-        deactivate_key(key)
-        user = get_user(key)
-        if user:
-            conn = get_db()
+    def _stop_trading(self, user_id, notification):
+        conn = get_db()
+        try:
             conn.execute(
-                "UPDATE users SET is_copying = 0, is_auto_trading = 0, "
-                "last_notification = ?, balance_version = balance_version + 1 "
-                "WHERE license_key = ?",
-                ("⚠️ تم تعطيل مفتاحك مؤقتاً من قبل المدير", key),
+                "UPDATE users SET is_copying = 0, is_auto_trading = 0, settings_locked = 0, "
+                "last_notification = ?, balance_version = balance_version + 1 WHERE id = ?",
+                (notification, user_id),
             )
             conn.commit()
+        finally:
             conn.close()
-        flash(f"⛔ تم إيقاف المفتاح {key} مؤقتاً", "success")
-    return _back("keys")
+        kind = "session_loss" if "الخسارة" in (notification or "") else ("session_win" if "الربح" in (notification or "") else "")
+        if kind:
+            add_event(user_id, kind, note=notification)
+        print(f"[STOP_LIMIT] user {user_id} stopped", flush=True)
 
-
-@app.route("/admin/reset_device", methods=["POST"])
-@admin_required
-def admin_reset_device():
-    reset_device(request.form.get("key", ""))
-    flash("✅ تم إعادة تعيين الجهاز", "success")
-    return _back("keys")
-
-
-@app.route("/admin/clear_master", methods=["POST"])
-@admin_required
-def admin_clear_master():
-    set_secret_setting("master_ssid", "")
-    set_secret_setting("master_cookies", "")
-    set_setting("master_email", "")
-    copy_manager.master_client = None
-    flash("✅ تم فصل حساب المشرف", "success")
-    return _back("status")
-
-
-def _stop_auto_users(notification, strategy=None):
-    """يوقف التداول الآلي لكل المستخدمين، أو يزيل استراتيجية واحدة من اختيارات من يستخدمها.
-    من لم يبقَ له غيرها يُوقَف ويُبلَّغ؛ ومن له غيرها يكمل بالباقي ويصله إشعار فقط.
-    ويمسح ذاكرة الرصيد المؤقتة كي ينطفئ زر التشغيل عندهم فوراً."""
-    conn = get_db()
-    rows = conn.execute("SELECT id, strategy FROM users WHERE is_auto_trading = 1").fetchall()
-    to_stop, to_trim = [], []
-    for r in rows:
-        chosen = strategies.parse_list(r["strategy"])
-        if strategy is None:
-            to_stop.append(r["id"])
-        elif strategy in chosen:
-            left = [x for x in chosen if x != strategy]
-            if left:
-                to_trim.append((r["id"], ",".join(left)))
-            else:
-                to_stop.append(r["id"])
-    if to_stop:
-        marks = ",".join("?" for _ in to_stop)
-        conn.execute(
-            "UPDATE users SET is_auto_trading = 0, settings_locked = 0, start_balance = NULL, last_notification = ?, "
-            f"balance_version = balance_version + 1 WHERE id IN ({marks})",
-            (notification, *to_stop),
-        )
-    for uid, left in to_trim:
-        conn.execute(
-            "UPDATE users SET strategy = ?, last_notification = ?, balance_version = balance_version + 1 WHERE id = ?",
-            (left, f"⚠️ أوقف المدير استراتيجية «{strategies.name_of(strategy)}».\nيستمر حسابك بالاستراتيجيات الأخرى التي اخترتها.", uid),
-        )
-    conn.commit()
-    conn.close()
-    for uid in to_stop + [u for u, _ in to_trim]:
-        clear_user_cache(uid)
-    return len(to_stop) + len(to_trim)
-
-
-def _stop_all_users(notification):
-    """وضع الراحة: يوقف النسخ والتداول الآلي عن الجميع ويبلغهم."""
-    conn = get_db()
-    ids = [r["id"] for r in conn.execute("SELECT id FROM users WHERE is_copying = 1 OR is_auto_trading = 1").fetchall()]
-    if ids:
-        marks = ",".join("?" for _ in ids)
-        conn.execute(
-            "UPDATE users SET is_copying = 0, is_auto_trading = 0, settings_locked = 0, start_balance = NULL, "
-            f"last_notification = ?, balance_version = balance_version + 1 WHERE id IN ({marks})",
-            (notification, *ids),
-        )
-        conn.commit()
-    conn.close()
-    for uid in ids:
-        clear_user_cache(uid)
-    return len(ids)
-
-
-def _set_rest(enabled):
-    set_setting("quotex_rest", "1" if enabled else "0")
-    if enabled:
-        return _stop_all_users("🛠️ السيرفر في وضع الراحة مؤقتاً. أُوقف التداول وسيُعاد فتحه من المدير لاحقاً.")
-    return 0
-
-
-@app.route("/admin/toggle_rest", methods=["POST"])
-@admin_required
-def admin_toggle_rest():
-    enable = get_setting("quotex_rest", "0") != "1"
-    n = _set_rest(enable)
-    if enable:
-        flash(f"🛠️ تم تفعيل وضع الراحة — أُوقف {n} مستخدم ولن يتصل السيرفر بـ Quotex", "success")
-    else:
-        flash("✅ انتهى وضع الراحة — يمكن للمستخدمين التشغيل من جديد", "success")
-    return _back("status")
-
-
-@app.route("/api/admin/set_rest", methods=["POST"])
-@admin_api
-def api_admin_set_rest():
-    enabled = bool((request.get_json(silent=True) or {}).get("enabled"))
-    n = _set_rest(enabled)
-    return jsonify({"ok": True, "rest_mode": enabled, "stopped": n})
-
-
-MAX_BG_BYTES = 1_500_000
-
-
-@app.route("/admin/set_background", methods=["POST"])
-@admin_required
-def admin_set_background():
-    import base64
-    f = request.files.get("image")
-    if not f:
-        flash("اختر صورة أولاً", "error")
-        return _back("appearance")
-    data = f.read()
-    if len(data) > MAX_BG_BYTES:
-        flash("الصورة كبيرة جداً (الحد 1.5 ميغابايت). صغّرها ثم أعد المحاولة", "error")
-        return _back("appearance")
-    if data[:3] == b"\xff\xd8\xff":
-        mime = "image/jpeg"
-    elif data[:8] == b"\x89PNG\r\n\x1a\n":
-        mime = "image/png"
-    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        mime = "image/webp"
-    else:
-        flash("الملف ليس صورة صالحة (JPG أو PNG أو WEBP)", "error")
-        return _back("appearance")
-    set_setting("app_background", f"data:{mime};base64," + base64.b64encode(data).decode())
-    set_setting("app_background_version", str(int(time.time())))
-    flash("✅ تم تعيين الخلفية وستظهر في تطبيق المستخدمين", "success")
-    return _back("appearance")
-
-
-@app.route("/admin/clear_background", methods=["POST"])
-@admin_required
-def admin_clear_background():
-    set_setting("app_background", "")
-    set_setting("app_background_version", str(int(time.time())))
-    flash("تم حذف الخلفية", "success")
-    return _back("appearance")
-
-
-@app.route("/admin/background_preview")
-@admin_required
-def admin_background_preview():
-    import base64
-    raw = get_setting("app_background", "")
-    if not raw or "," not in raw:
-        return ("", 404)
-    head, b64 = raw.split(",", 1)
-    return Response(base64.b64decode(b64), mimetype=head.split(";")[0].replace("data:", ""))
-
-
-@app.route("/admin/toggle_strategy", methods=["POST"])
-@admin_required
-def admin_toggle_strategy():
-    sid = request.values.get("strategy", "")
-    if not strategies.is_valid(sid):
-        flash("استراتيجية غير معروفة", "error")
-        return _back("strategies")
-    new_val = "0" if strategies.is_enabled(sid) else "1"
-    set_setting(f"strategy_enabled_{sid}", new_val)
-    name = strategies.name_of(sid)
-    if new_val == "0":
-        n = _stop_auto_users(f"⚠️ أوقف المدير استراتيجية «{name}». اختر استراتيجية أخرى ثم شغّل من جديد.", sid)
-        flash(f"⛔ تم تعطيل «{name}» — أُوقف {n} مستخدم وأُبلغوا", "success")
-    else:
-        flash(f"✅ تم تفعيل «{name}»", "success")
-    return _back("strategies")
-
-
-@app.route("/admin/toggle_auto_trading", methods=["POST"])
-@admin_required
-def admin_toggle_auto_trading():
-    current = get_setting("admin_auto_enabled", "1")
-    new_val = "0" if current == "1" else "1"
-    set_setting("admin_auto_enabled", new_val)
-
-    if new_val == "0":
-        n = _stop_auto_users("⚠️ تم إيقاف التداول الآلي من قبل المدير. يمكنك تشغيله من جديد عند إعادة تفعيله.")
-        flash(f"⛔ تم تعطيل التداول الآلي — أُوقف {n} مستخدم وأُبلغوا", "success")
-    else:
-        flash("✅ تم تفعيل التداول الآلي — يمكن للمستخدمين التفعيل من جديد", "success")
-    return _back("status")
-
-
-@app.route("/admin/toggle_telegram_bot", methods=["POST"])
-@admin_required
-def admin_toggle_telegram_bot():
-    current = get_setting("admin_bot_enabled", "1")
-    new_val = "0" if current == "1" else "1"
-    set_setting("admin_bot_enabled", new_val)
-    if new_val == "0":
-        flash("⛔ تم تعطيل بوت تيليجرام — لن تُرسل إشارات للقناة", "success")
-    else:
-        flash("✅ تم تفعيل بوت تيليجرام", "success")
-    return _back("status")
-
-
-@app.route("/admin/test_telegram", methods=["POST"])
-@admin_required
-def admin_test_telegram():
-    ok, info = send_telegram_text("✅ رسالة اختبار من لوحة Oscar Trader AI — الربط يعمل بشكل صحيح.")
-    if ok:
-        flash("✅ وصلت رسالة الاختبار إلى تيليجرام", "success")
-    else:
-        flash(f"❌ فشل الإرسال: {info}", "error")
-    return _back("status")
-
-
-@app.route("/admin/logout")
-def admin_logout():
-    session.pop("is_admin", None)
-    return redirect(url_for("admin"))
-
-
-if __name__ == "__main__":
-    copy_manager.start_background_loop()
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)), threaded=True)
-
-
-# ==============================
-# OSCAR SERVER STABILITY BOOST
-# ==============================
-
-import logging
-import time
-import threading
-import os
-import sys
-import faulthandler
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
-    handlers=[
-        logging.FileHandler("server_health.log", encoding="utf-8"),
-        logging.StreamHandler()
-    ]
-)
-
-logger = logging.getLogger("OscarServer")
-faulthandler.enable()
-
-SERVER_START_TIME = time.time()
-SERVER_HEALTH = {
-    "status": "running",
-    "errors": 0,
-    "started_at": SERVER_START_TIME
-}
-
-def oscar_health_check():
-    while True:
+    async def refresh_and_notify(self, user):
         try:
-            uptime = int(time.time() - SERVER_START_TIME)
-            logger.info("Server health OK | Uptime: %s seconds", uptime)
-            time.sleep(60)
+            stats = await self.get_user_stats(user)
+            if not stats.get("ok"):
+                return stats
+            stop, note = self._check_limits(user, stats["balance"])
+            if stop:
+                self._stop_trading(user["id"], note)
+                stats["is_copying"] = False
+                stats["is_auto_trading"] = False
+                stats["notification"] = note
+                self.clear_cache(user["id"])
+            self.set_cached_stats(user["id"], stats, STATS_TTL_OK)
+            return stats
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    async def _refresh_after_trade(self, delay, license_keys):
+        try:
+            await asyncio.sleep(delay + 8)
+            for key in license_keys:
+                try:
+                    conn = get_db()
+                    try:
+                        row = conn.execute("SELECT * FROM users WHERE license_key = ?", (key,)).fetchone()
+                    finally:
+                        conn.close()
+                    if not row or not row["quotex_ssid"]:
+                        continue
+                    user_dict = dict(row)
+                    await self.refresh_and_notify(user_dict)
+                except Exception as e:
+                    print(f"[REFRESH] {key} failed: {e}", flush=True)
+        except Exception as e:
+            print(f"[REFRESH_AFTER] {e}", flush=True)
+
+    async def _buy_once(self, client, asset, direction, amount, expiry, time_mode):
+        try:
+            return await client.buy(amount=amount, asset=asset, direction=direction, duration=expiry, time_mode=time_mode)
+        except TypeError:
+            return await client.buy(amount=amount, asset=asset, direction=direction, duration=expiry)
+
+    async def _buy(self, client, asset, direction, amount, expiry, time_mode="TIMER"):
+        last_err = "فشلت"
+        try:
+            result = await self._buy_once(client, asset, direction, amount, expiry, time_mode)
+            if isinstance(result, (tuple, list)) and len(result) >= 2:
+                if result[0]:
+                    return (True, result[1], asset)
+                if result[1]:
+                    last_err = result[1]
+        except Exception as e:
+            print(f"Buy error: {e}", flush=True)
+            last_err = str(e)
+
+        if asset.endswith("_otc"):
+            alt = asset[:-4]
+            try:
+                result = await self._buy_once(client, alt, direction, amount, expiry, time_mode)
+                if isinstance(result, (tuple, list)) and len(result) >= 2:
+                    if result[0]:
+                        return (True, result[1], alt)
+                    if result[1]:
+                        last_err = result[1]
+            except Exception as e:
+                last_err = str(e)
+
+        return (False, last_err, asset)
+
+    async def copy_to_follower(self, follower, asset, direction, expiry, time_mode, bypass_cooldown=False, strategy=None):
+        ssid, cookies = get_session_plain(follower)
+        if ssid and (ssid.startswith('<') or 'object at 0x' in ssid):
+            ssid = None
+        if not ssid and not cookies:
+            return {"success": False, "error": "no_session"}
+        user_id = follower["id"]
+        account_type = follower.get("account_type", "demo")
+        acct_label = "تجريبي" if account_type == "demo" else "حقيقي"
+
+        def save_notification(msg):
+            try:
+                conn = get_db()
+                try:
+                    conn.execute(
+                        "UPDATE users SET last_notification = ?, balance_version = balance_version + 1 WHERE id = ?",
+                        (msg, user_id),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+
+        client, _, msg = await self._connect_any_host(ssid or "", cookies, user_id=user_id, bypass_cooldown=bypass_cooldown)
+        if client is None:
+            print(f"[COPY] user {user_id}: connect failed ({msg})", flush=True)
+            return {"success": False, "error": msg}
+
+        try:
+            await self._switch_account(client, account_type)
+            balance = await self._get_balance(client)
+
+            start_balance = follower.get("start_balance")
+            if not start_balance or start_balance <= 0:
+                start_balance = balance
+                conn = get_db()
+                try:
+                    conn.execute("UPDATE users SET start_balance = ? WHERE id = ?", (start_balance, user_id))
+                    conn.commit()
+                finally:
+                    conn.close()
+                follower["start_balance"] = start_balance
+
+            stop, note = self._check_limits(follower, balance)
+            if stop:
+                self._stop_trading(user_id, note)
+                self.clear_cache(user_id)
+                return {"success": False, "error": "limit_reached"}
+
+            tv = follower.get("trade_value") or 1.0
+            if (follower.get("trade_mode") or "percent") == "fixed":
+                amount = tv
+            else:
+                amount = round(balance * (tv / 100.0), 2)
+            if amount < 1:
+                amount = 1.0
+
+            if amount > balance:
+                save_notification(f"⚠️ رصيد غير كافٍ في الحساب ({acct_label}).\nالمطلوب: ${amount:.2f}\nالرصيد: ${balance:.2f}")
+                print(f"[COPY] user {user_id}: insufficient balance ({balance:.2f} < {amount:.2f})", flush=True)
+                return {"success": False, "error": "insufficient_balance"}
+
+            status, info, _ = await self._buy(client, asset, direction, amount, expiry, time_mode)
+            if status:
+                print(f"[COPY] ✅ user {user_id} ({acct_label}): ${amount:.2f} opened", flush=True)
+                add_event(user_id, "trade_open", asset, direction, amount, strategy or "", "auto" if strategy else "copy")
+                return {"success": True, "order_id": info.get("id", "N/A") if isinstance(info, dict) else "N/A", "amount": amount}
+            else:
+                save_notification(f"⚠️ فشل تنفيذ الصفقة على الحساب ({acct_label}).\nالسبب: {info}")
+                print(f"[COPY] ❌ user {user_id} ({acct_label}): buy failed ({info})", flush=True)
+                return {"success": False, "error": str(info)}
+        except Exception as e:
+            print(f"[COPY] user {user_id} exception: {e}", flush=True)
+            return {"success": False, "error": str(e)}
+        finally:
+            await self._safe_close(client)
+
+    def _active_copy_followers(self):
+        conn = get_db()
+        try:
+            rows = conn.execute(
+                "SELECT u.* FROM users u JOIN licenses l ON l.key = u.license_key "
+                "WHERE u.is_copying = 1 AND u.quotex_ssid IS NOT NULL AND u.quotex_ssid != '' "
+                "AND l.is_active = 1 AND (l.expires_at IS NULL OR l.expires_at > ?)",
+                (now_iso(),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def _active_auto_traders(self, strategy=None):
+        sql = (
+            "SELECT u.* FROM users u JOIN licenses l ON l.key = u.license_key "
+            "WHERE u.is_auto_trading = 1 AND u.quotex_ssid IS NOT NULL AND u.quotex_ssid != '' "
+            "AND l.is_active = 1 AND (l.expires_at IS NULL OR l.expires_at > ?)"
+        )
+        params = [now_iso()]
+        if strategy:
+            # المستخدم قد يختار أكثر من استراتيجية (مفصولة بفاصلة)
+            sql += " AND (',' || COALESCE(NULLIF(u.strategy, ''), 'bot') || ',') LIKE ?"
+            params.append(f"%,{strategy},%")
+        conn = get_db()
+        try:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def strategy_subscribers(self):
+        """عدد المستخدمين النشطين لكل استراتيجية (للماسح كي لا يعمل بلا داعٍ)."""
+        counts = {}
+        try:
+            conn = get_db()
+            try:
+                rows = conn.execute(
+                    "SELECT COALESCE(NULLIF(u.strategy, ''), 'bot') AS s "
+                    "FROM users u JOIN licenses l ON l.key = u.license_key "
+                    "WHERE u.is_auto_trading = 1 AND u.quotex_ssid IS NOT NULL AND u.quotex_ssid != '' "
+                    "AND l.is_active = 1 AND (l.expires_at IS NULL OR l.expires_at > ?)",
+                    (now_iso(),),
+                ).fetchall()
+            finally:
+                conn.close()
+            for r in rows:
+                for sid in str(r["s"]).split(","):
+                    sid = sid.strip()
+                    if sid:
+                        counts[sid] = counts.get(sid, 0) + 1
+        except Exception as e:
+            print(f"[STRATEGY] subscribers error: {e}", flush=True)
+        return counts
+
+    def _log_trade(self, asset, direction, amount, expiry, order_id, count):
+        conn = get_db()
+        try:
+            conn.execute(
+                "INSERT INTO trade_logs (asset, direction, amount, expiry, master_order_id, follower_count) VALUES (?, ?, ?, ?, ?, ?)",
+                (asset, direction, amount, expiry, str(order_id), count),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    async def _copy_all(self, followers, asset, direction, expiry, time_mode, bypass_cooldown=False, strategy=None):
+        results = await asyncio.gather(
+            *[self.copy_to_follower(f, asset, direction, expiry, time_mode, bypass_cooldown, strategy) for f in followers],
+            return_exceptions=True,
+        )
+        return sum(1 for r in results if isinstance(r, dict) and r.get("success"))
+
+    async def broadcast_trade(self, asset, direction, master_pct, expiry, time_mode="TIMER", skip_master=False):
+        if not skip_master:
+            ok, msg = await self.connect_master()
+            if not ok:
+                return {"success": False, "error": msg}
+            balance = await self._get_balance(self.master_client)
+            if balance <= 0:
+                return {"success": False, "error": "no_balance"}
+            master_amount = max(1.0, round(balance * (master_pct / 100.0), 2))
+            master = await self.open_master_trade(asset, direction, master_amount, expiry, time_mode)
+            if not master["success"]:
+                return master
+            actual_asset = master.get("actual_asset", asset)
+            order_id = master["order_id"]
+            amount_used = master_amount
+        else:
+            actual_asset = asset
+            order_id = "realtime_browser"
+            amount_used = master_pct
+
+        followers = self._active_copy_followers()
+        copied = await self._copy_all(followers, actual_asset, direction, expiry, time_mode, bypass_cooldown=True) if followers else 0
+        self._log_trade(actual_asset, direction, amount_used, expiry, order_id, copied)
+        if followers:
+            self._track(asyncio.create_task(self._refresh_after_trade(expiry, [f["license_key"] for f in followers])))
+        return {
+            "success": True, "master_order_id": order_id,
+            "master_amount": amount_used, "actual_asset": actual_asset,
+            "copied_count": copied, "total_followers": len(followers),
+        }
+
+    async def open_master_trade(self, asset, direction, amount, expiry, time_mode):
+        if not self.master_client:
+            ok, msg = await self.connect_master()
+            if not ok:
+                return {"success": False, "error": msg, "actual_asset": asset}
+        balance = await self._get_balance(self.master_client)
+        if balance <= 0:
+            # قد يكون اتصال الماستر القديم قد انقطع، نعيد المحاولة مرة واحدة
+            ok, msg = await self.connect_master()
+            if not ok:
+                return {"success": False, "error": msg, "actual_asset": asset}
+            balance = await self._get_balance(self.master_client)
+            if balance <= 0:
+                return {"success": False, "error": "no_balance", "actual_asset": asset}
+        status, info, actual_asset = await self._buy(self.master_client, asset, direction, amount, expiry, time_mode)
+        if status:
+            return {"success": True, "order_id": info.get("id", "N/A") if isinstance(info, dict) else "N/A", "actual_asset": actual_asset}
+        return {"success": False, "error": str(info), "actual_asset": asset}
+
+    async def broadcast_signal(self, asset, direction, expiry=60, lead_sec=60, strategy="bot"):
+        try:
+            if lead_sec and lead_sec > 0:
+                await asyncio.sleep(lead_sec)
+            # المشرف قد يعطّل التداول أو الاستراتيجية أثناء الانتظار
+            if get_setting("admin_auto_enabled", "1") != "1" or get_setting(f"strategy_enabled_{strategy}", "1") != "1":
+                print(f"[SIGNAL] {strategy} disabled by admin, skipping", flush=True)
+                return
+            followers = self._active_auto_traders(strategy)
+            print(f"[SIGNAL] [{strategy}] {asset} {direction} -> {len(followers)} auto-traders", flush=True)
+            if not followers:
+                return
+            copied = await self._copy_all(followers, asset, direction, expiry, "TIMER", bypass_cooldown=True, strategy=strategy)
+            print(f"[SIGNAL] [{strategy}] Copied {copied}/{len(followers)}", flush=True)
+            self._log_trade(asset, direction, 0, expiry, f"signal:{strategy}", copied)
+            self._track(asyncio.create_task(self._refresh_after_trade(expiry, [f["license_key"] for f in followers])))
+        except Exception as e:
+            print(f"[SIGNAL] FATAL: {e}", flush=True)
+
+
+copy_manager = QuotexCopyManager()
+
+
+class _RateLimitSniffer(logging.Handler):
+    def emit(self, record):
+        try:
+            text = record.getMessage()
+            if "429" in text and ("Refused WebSocket upgrade" in text or "Too Many Requests" in text):
+                copy_manager.sniffed_429()
         except Exception:
-            SERVER_HEALTH["errors"] += 1
-            logger.exception("Health check error")
-            time.sleep(10)
+            pass
 
-def oscar_safe_execute(function, *args, **kwargs):
-    try:
-        return function(*args, **kwargs)
-    except Exception:
-        SERVER_HEALTH["errors"] += 1
-        logger.exception("Execution error")
-        raise
 
-def oscar_server_status():
-    return {
-        "status": SERVER_HEALTH["status"],
-        "uptime": int(time.time() - SERVER_START_TIME),
-        "errors": SERVER_HEALTH["errors"]
-    }
-
-def oscar_start_monitor():
-    thread = threading.Thread(
-        target=oscar_health_check,
-        daemon=True,
-        name="OscarHealthMonitor"
-    )
-    thread.start()
-    logger.info("Oscar stability monitor started")
-
-oscar_start_monitor()
-
-# ==============================
-# END OSCAR STABILITY BOOST
-# ==============================
+_sniffer = _RateLimitSniffer()
+logging.getLogger("pyquotex").addHandler(_sniffer)
+logging.getLogger("websocket").addHandler(_sniffer)

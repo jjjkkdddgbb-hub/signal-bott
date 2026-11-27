@@ -124,7 +124,7 @@ class QuotexCopyManager:
         self._block_until = time.time() + wait
         print(f"[QX] 429 من Quotex — إيقاف كل محاولات الاتصال {wait // 60} دقيقة", flush=True)
 
-    def gunicorn app:app
+
 
 
     def sniffed_429(self):
